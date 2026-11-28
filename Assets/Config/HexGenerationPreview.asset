@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 642a02c2749f5129982e9bc1d797c56c, type: 3}
+  m_Name: HexGenerationPreview
+  m_EditorClassIdentifier: 
+  compatibility: 2
+  settings:
+    mapWidth: 32
+    mapHeight: 32
+    islandCount: 2
+    minIslandRadius: 2.2
+    maxIslandRadius: 8
+    islandStrength: 1.67
+    islandIrregularity: 0.55
+    seaLevel: 0.235
+    maxHeight: 2.5
+    waterHeight: -0.46
+    sandHeight: 0.5
+    grassHeight: 1.46
+    forestHeight: 2.03
+    stoneHeight: 2.63
+    seed: 734581294
+    randomSeedMin: 100000000
+    randomSeedMaxExclusive: 1000000000

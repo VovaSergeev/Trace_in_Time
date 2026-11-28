@@ -1,0 +1,48 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 710b099ed8195b9b924db18a79163021, type: 3}
+  m_Name: Campaign
+  m_EditorClassIdentifier: 
+  settings:
+    campaignDays: 31
+    dailyHours: 12
+    campaignHourSeconds: 10
+    clockHoursPerDay: 24
+    dawnHour: 6
+    sunsetAfterDawnHours: 14
+    traceLimit: 100
+    portTrace: 5
+    houseTrace: 2
+    millTrace: 10
+    quarryTrace: 15
+    plankPathTrace: 1
+    otherBuildingTrace: 3
+    sealHullTrace: 5
+    farmFutureTrace: 5
+    fisheryFutureTrace: 4
+    campFutureTrace: 2
+    workshopFutureTrace: 6
+    repairLogs: 4
+    repairWoodHours: 2
+    repairStoneHours: 3
+    repairDeliveryHours: 1
+    repairTrust: 15
+    soloWorkForLanguage: 6
+    yardStageHours: 1
+    yardSupportStone: 6
+    yardLegacySlipwayLogs: 4
+    yardHullBoards: 24
+    yardRiggingRope: 8
+    yardSailcloth: 4
+    yardSealResin: 4
+    yardProvisionsFish: 8
+    minimumLaunchSeconds: 600
