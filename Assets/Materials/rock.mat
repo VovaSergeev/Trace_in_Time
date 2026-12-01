@@ -88,11 +88,11 @@ Material:
     - _ZWrite: 1
     m_Colors:
     - _Color: {r: 1, g: 1, b: 1, a: 1}
-    - _DarkColor: {r: 0.6226415, g: 0.6226415, b: 0.6226415, a: 1}
+    - _DarkColor: {r: 0.4433962, g: 0.4433962, b: 0.4433962, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
-    - _LightColor: {r: 0.735849, g: 0.735849, b: 0.735849, a: 1}
+    - _LightColor: {r: 0.5943396, g: 0.5943396, b: 0.5943396, a: 1}
     - _Offset: {r: 0, g: 0, b: 0, a: 0}
-    - _SpeckColor: {r: 0.5188679, g: 0.5188679, b: 0.5188679, a: 1}
+    - _SpeckColor: {r: 0.3679245, g: 0.3679245, b: 0.3679245, a: 1}
     - _Tiling: {r: 0.35, g: 0.35, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

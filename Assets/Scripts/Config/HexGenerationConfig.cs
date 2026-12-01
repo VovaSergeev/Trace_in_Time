@@ -22,6 +22,11 @@ public sealed class HexGenerationConfig : ScriptableObject
         [SerializeField, Tooltip("Вклад острова в высоту рельефа в старом генераторе.")] private float islandStrength = 1.25f;
         [SerializeField, Tooltip("Неровность берегового контура.")] private float islandIrregularity = 0.8f;
 
+        [Header("Скальные группы")]
+        [SerializeField, Tooltip("Минимум отдельных групп скал на острове.")] private int minRockGroups = 4;
+        [SerializeField, Tooltip("Максимум отдельных групп скал на острове.")] private int maxRockGroups = 5;
+        [SerializeField, Tooltip("Максимум соседних скальных клеток в одной группе.")] private int maxRockGroupSize = 5;
+
         [Header("Высоты")]
         [SerializeField, Tooltip("Доля максимальной высоты, занятая морем в старом генераторе.")] private float seaLevel = 0.35f;
         [SerializeField, Tooltip("Верхняя высота рельефа.")] private float maxHeight = 2.5f;
@@ -43,6 +48,9 @@ public sealed class HexGenerationConfig : ScriptableObject
         internal float MaxIslandRadius => maxIslandRadius;
         internal float IslandStrength => islandStrength;
         internal float IslandIrregularity => islandIrregularity;
+        internal int MinRockGroups => minRockGroups;
+        internal int MaxRockGroups => maxRockGroups;
+        internal int MaxRockGroupSize => maxRockGroupSize;
         internal float SeaLevel => seaLevel;
         internal float MaxHeight => maxHeight;
         internal float WaterHeight => waterHeight;
@@ -110,6 +118,9 @@ public sealed class HexGenerationConfig : ScriptableObject
             copy.maxIslandRadius = check.Range(maxIslandRadius, nameof(maxIslandRadius), copy.minIslandRadius, 100f);
             copy.islandStrength = check.AtLeast(islandStrength, nameof(islandStrength));
             copy.islandIrregularity = check.AtLeast(islandIrregularity, nameof(islandIrregularity));
+            copy.minRockGroups = check.Range(minRockGroups, nameof(minRockGroups), 1, 20);
+            copy.maxRockGroups = check.Range(maxRockGroups, nameof(maxRockGroups), copy.minRockGroups, 20);
+            copy.maxRockGroupSize = check.Range(maxRockGroupSize, nameof(maxRockGroupSize), 1, 12);
             copy.ValidateHeights(check, mode);
             copy.randomSeedMin = check.Range(randomSeedMin, nameof(randomSeedMin), int.MinValue, int.MaxValue - 2);
             copy.randomSeedMaxExclusive = check.AtLeast(randomSeedMaxExclusive, nameof(randomSeedMaxExclusive), copy.randomSeedMin + 2);

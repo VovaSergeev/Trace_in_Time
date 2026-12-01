@@ -46,6 +46,7 @@ public sealed partial class StoryOpeningPanel
     {
         public RectTransform root;
         public Button[] tokens;
+        public Image[] portraits;
         public Text hint, forecast;
     }
 
@@ -57,7 +58,7 @@ public sealed partial class StoryOpeningPanel
     [SerializeField] private CrewSlot crewRow;
 
     [Header("Row appearance")]
-    [SerializeField] private Color actionInk, contrastInk, traceTint, happinessTint;
+    [SerializeField] private Color actionSurface, contrastInk, traceTint, happinessTint;
     [SerializeField] private Color materialReady, materialMissing, yardOrderInk, yardOrderSurface;
     [SerializeField] private Color timeAvailable, timeShort, workerFree, workerBusy, workEnabled, workDisabled;
     [SerializeField] private ColorBlock actionColors, contrastColors;
@@ -113,29 +114,42 @@ public sealed partial class StoryOpeningPanel
         return slots[used++];
     }
 
+    private void SkinActionButton(Button button, bool stone, bool dialogue = false)
+    {
+        button.colors = stone ? actionColors : contrastColors;
+        if (stone)
+        {
+            ApplyHudStone(button.image);
+            return;
+        }
+
+        ApplyParchment(button.image, 3.5f);
+        button.image.color = dialogue ? Color.Lerp(actionSurface, Color.black, .08f) : actionSurface;
+    }
+
     private ActionSlot TakeAction(Transform parent, string label, UnityAction clicked)
     {
         var slot = parent == mapActions ? Next(workActions, ref usedWorkActions)
             : parent == commands ? Next(islandActions, ref usedIslandActions)
             : Next(cardActions, ref usedCardActions);
         var button = slot.button;
-        var image = button.image;
-        bool contrast = contrastCardButtons && parent == card;
         button.interactable = true;
-        button.colors = contrast ? contrastColors : actionColors;
-        image.sprite = interfaceParchment;
-        image.type = Image.Type.Sliced;
-        image.pixelsPerUnitMultiplier = 3.5f;
-        image.color = contrast ? startCampaign.image.color : Color.white;
+        bool stone = stoneHud && parent == commands;
+        SkinActionButton(button, stone, contrastCardButtons && parent == card);
         var caption = slot.caption;
         caption.text = label;
-        caption.fontSize = parent == commands ? 22 : 16;
+        caption.fontSize = parent == commands ? 22 : 20;
         caption.alignment = TextAnchor.MiddleCenter;
-        caption.color = contrast ? contrastInk : actionInk;
+        caption.color = contrastInk;
+        slot.gain.color = slot.offered.color = slot.received.color = caption.color;
         caption.rectTransform.anchorMin = Vector2.zero;
         caption.rectTransform.anchorMax = Vector2.one;
-        caption.rectTransform.offsetMin = caption.rectTransform.offsetMax = Vector2.zero;
-        slot.layout.preferredHeight = label.Contains("\n") ? 52 : 36;
+        caption.rectTransform.offsetMin = stone ? new Vector2(15,4) : Vector2.zero;
+        caption.rectTransform.offsetMax = stone ? new Vector2(-15,-4) : Vector2.zero;
+        caption.resizeTextForBestFit = stone;
+        caption.resizeTextMinSize = 16;
+        caption.resizeTextMaxSize = caption.fontSize;
+        slot.layout.preferredHeight = label.Contains("\n") ? 56 : 42;
         slot.layout.preferredWidth = -1;
         slot.icon.gameObject.SetActive(false);
         slot.timeChip.gameObject.SetActive(false);
@@ -164,7 +178,7 @@ public sealed partial class StoryOpeningPanel
         var slot = slotByButton[button];
         SetIcon(slot.icon,key,10,0,32);
         slot.caption.alignment = TextAnchor.MiddleLeft;
-        slot.caption.rectTransform.offsetMin = new Vector2(52,0);
+        slot.caption.rectTransform.offsetMin = new Vector2(52, stoneHud ? 4 : 0);
     }
 
     private void SetIcon(RawImage icon, string key, float x, float y, float size)
@@ -180,21 +194,39 @@ public sealed partial class StoryOpeningPanel
         var slot = TakeAction(commands != null ? commands : card,label,click);
         if (icon != null) Decorate(slot.button,icon);
         if (commands != null)
-            slot.layout.preferredWidth = Mathf.Max(width,slot.caption.preferredWidth + (icon == null ? 24 : 64));
+            slot.layout.preferredWidth = Mathf.Max(width,slot.caption.preferredWidth + (icon == null ? 32 : stoneHud ? 82 : 64));
     }
 
-    public void MeterCommand(string name, int value, Color tint, UnityAction open, bool trace = false, int maximum = 100)
+    public void TraceCommand(int value, int maximum, UnityAction open)
     {
-        var slot = TakeAction(commands != null ? commands : card,$"{name}  {Mathf.RoundToInt(value * 100f / maximum)}%",open);
-        slot.layout.preferredWidth = commands == null ? 144 :
-            Mathf.Max(170,slot.caption.preferredWidth + (trace ? 48 : 24));
-        SoftPlate(slot.button.image, trace ? traceTint : happinessTint);
-        if (trace)
+        var slot = TakeAction(commands != null ? commands : card, $"След {value}/{maximum}", open);
+        slot.layout.preferredWidth = Mathf.Max(180, slot.caption.preferredWidth + 70);
+        slot.caption.rectTransform.offsetMin = new Vector2(48,4);
+        slot.caption.rectTransform.offsetMax = new Vector2(-14,-4);
+        if (!traceFootprint) return;
+        var icon = slot.trace;
+        var backdrop = slot.progress;
+        Stamp(backdrop);
+        Stamp(icon);
+        backdrop.transform.SetSiblingIndex(icon.transform.GetSiblingIndex());
+        backdrop.color = new Color(.19f,.12f,.22f,.55f);
+        backdrop.type = Image.Type.Simple;
+        icon.color = new Color(.76f,.32f,.92f);
+        icon.type = Image.Type.Filled;
+        icon.fillMethod = Image.FillMethod.Vertical;
+        icon.fillOrigin = (int)Image.OriginVertical.Bottom;
+        icon.fillAmount = Mathf.Clamp01((float)value / maximum);
+
+        void Stamp(Image view)
         {
-            slot.trace.gameObject.SetActive(true);
-            slot.caption.rectTransform.offsetMin = new Vector2(33,0);
+            view.sprite = traceFootprint;
+            var rect = view.rectTransform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0,.5f);
+            rect.pivot = new Vector2(.5f,.5f);
+            rect.anchoredPosition = new Vector2(28,0);
+            rect.sizeDelta = new Vector2(23,34);
+            view.gameObject.SetActive(true);
         }
-        SetProgress(slot.progress, value, maximum, tint);
     }
 
     private static void SetProgress(Image progress, int value, int maximum, Color tint)
@@ -206,10 +238,10 @@ public sealed partial class StoryOpeningPanel
 
     private void ShowResource(string key, RawImage icon, Text stone)
     {
-        bool isStone = key == "Stone";
-        stone.gameObject.SetActive(isStone);
-        icon.gameObject.SetActive(key != null && !isStone);
-        if (key != null && !isStone) icon.texture = IconTexture(key);
+        var texture = IconTexture(key);
+        stone.gameObject.SetActive(key == "Stone" && texture == null);
+        icon.gameObject.SetActive(texture != null);
+        icon.texture = texture;
     }
 
     private StatusSlot FillStatus(string label, string amount, string icon, Color background)
@@ -239,9 +271,12 @@ public sealed partial class StoryOpeningPanel
 
     public void StyleYardOrder(Button button)
     {
-        SoftPlate(button.image,yardOrderSurface);
+        ApplyParchment(button.image, 4f);
+        button.image.color = yardOrderSurface;
         slotByButton[button].caption.color = yardOrderInk;
     }
+
+    internal int WorkerRowCapacity => workers.Length;
 
     public void WorkerRow(string label, string key, string rate, int count, bool canRemove, bool canAdd, UnityAction remove, UnityAction add)
     {

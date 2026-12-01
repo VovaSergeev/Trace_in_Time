@@ -38,7 +38,14 @@ public sealed partial class StoryOpeningPanel
 
     private Texture2D IconTexture(string key, bool harborOnly = false)
     {
-        if (string.IsNullOrEmpty(key) || !iconsByKey.TryGetValue(key, out var art)) return null;
+        if (string.IsNullOrEmpty(key)) return null;
+        string building = key.StartsWith("Building.", System.StringComparison.Ordinal)
+            ? key.Substring("Building.".Length)
+            : key is "House" or "Warehouse" or "Mill" or "Port" or "Planks" ? key : null;
+        if (building != null && blueprintByKey.TryGetValue(building, out var model) &&
+            model.picture.texture is Texture2D preview)
+            return preview;
+        if (!iconsByKey.TryGetValue(key, out var art)) return null;
         return harborOnly ? art.harbor : art.brief != null ? art.brief : art.harbor;
     }
 

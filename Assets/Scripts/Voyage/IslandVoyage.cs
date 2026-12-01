@@ -62,6 +62,15 @@ public partial class IslandVoyage : MonoBehaviour
         SetShipVisible(true);
     }
 
+    internal void MoorCampaignShip(int cell)
+    {
+        route.Clear();
+        currentCell = shipMapCell = cell;
+        PlaceCampaignShip(world.CellPosition(cell));
+        if (settlement != null && settlement.IsAshore)
+            settlement.SetPlayerAnchor(settlement.PlayerCell, cell);
+    }
+
     internal void ShowSailingView(VoyageCamera view) => view?.StartSailingView(ship, world);
 
     public bool IsReady => ready && world != null && world.IsReady;
@@ -81,13 +90,31 @@ public partial class IslandVoyage : MonoBehaviour
     private bool mapOpen;
     private int mapInputFrame = -1;
     [SerializeField] private VoyageMapView mapView;
+
+    [Header("Палитра карты мира")]
+    [SerializeField] private Color mapWater = new Color(.10f,.37f,.43f);
+    [SerializeField] private Color mapSand = new Color(.86f,.72f,.48f);
+    [SerializeField] private Color mapGrass = new Color(.52f,.66f,.36f);
+    [SerializeField] private Color mapForest = new Color(.19f,.39f,.26f);
+    [SerializeField] private Color mapStone = new Color(.47f,.53f,.50f);
+    [SerializeField] private Color mapMountain = new Color(.81f,.82f,.74f);
+    [SerializeField, Tooltip("Цвет моря под туманом на карте мира.")] private Color mapSeaFog = new Color32(17,27,37,255);
+    [SerializeField, Tooltip("Цвет силуэта неразведанной суши.")] private Color mapLandFog = new Color32(31,41,45,255);
+    [SerializeField, Tooltip("Цвет береговой линии под туманом.")] private Color mapShoreFog = new Color32(57,67,64,255);
+    [SerializeField, Tooltip("Рисовать контуры неразведанной суши.")] private bool showUnknownIslandOutlines = true;
+
+    bool mapPaletteDirty;
+    private void OnValidate() => mapPaletteDirty = true;
     [SerializeField] private ShipWake shipWake;
     internal int MapShipCell => shipMapCell;
+    internal int CampaignMapTargetCell { get; set; } = -1;
     internal int ExploredCellCount => explored.Count;
     internal string MapStatus => status;
+    internal bool InCampaign => campaignMode;
+    internal event Action<bool> MapVisibilityChanged;
     public bool IsMapOpen => mapOpen;
     public bool BlocksWorldInput => mapOpen || mapInputFrame == Time.frameCount;
-    private string status = "Click water to sail";
+    private string status = "Выберите клетку воды, чтобы проложить курс";
     private string SavePath
     {
         get
@@ -110,10 +137,14 @@ public partial class IslandVoyage : MonoBehaviour
 
     public void SetMapOpen(bool open)
     {
+        if (open && (!IsReady || campaignMode && settlement?.IsAshore != false && CampaignMapTargetCell < 0)) return;
+        if (mapOpen == open) return;
         mapOpen = open;
         mapInputFrame = Time.frameCount;
+        worldClick.Cancel();
         if (settlement != null) settlement.ClearHover();
         if (mapView != null) mapView.RefreshVisibility();
+        MapVisibilityChanged?.Invoke(open);
     }
     [SerializeField, Tooltip("Баланс разведки и кампании. Настройки скорости корабля остаются на этом компоненте.")]
     private GameBalanceConfig balanceConfig;
@@ -151,17 +182,17 @@ public partial class IslandVoyage : MonoBehaviour
             currentCell = Id(world.SpawnCell.x, world.SpawnCell.y);
             ship.position = Position(currentCell);
         }
-        minimap = new Texture2D(world.Width, world.Height, TextureFormat.RGBA32, false);
-        minimap.filterMode = FilterMode.Point;
         ready = true;
         Reveal();
-        RefreshMap();
         if (settlement?.IsAshore != true) cameraRig?.StartSailingView(ship, world);
     }
 
-    internal void StartCampaign(int landing, int berth, SaveData snapshot)
+    internal void StartCampaign(int landing, int berth, int destination, string destinationName, SaveData snapshot)
     {
         campaignMode = true;
+        campaignHomeIsland = world.IslandId(landing);
+        SetCampaignDestination(world.IslandId(destination), destinationName);
+        mapPaletteDirty = true;
         ready = true;
         if (snapshot != null) RestoreVoyage(snapshot);
         else
@@ -176,6 +207,8 @@ public partial class IslandVoyage : MonoBehaviour
         }
         settlement.enabled = true;
         enabled = true;
+        if (!settlement.IsAshore) cameraRig?.StartSailingView(ship, world);
+        Reveal();
     }
 
     internal void CancelCampaignPointer() => worldClick.Cancel();
@@ -225,11 +258,7 @@ public partial class IslandVoyage : MonoBehaviour
                 if (!settlement.IsAshore) CampaignAutosave?.Invoke();
                 return;
             }
-            if (TryPickRaisedFog(ray, out int fogCell))
-            {
-                settlement.HandlePointer(fogCell, true);
-                return;
-            }
+
         }
         if (world.TryPickFromScreen(worldCamera, position, blocked, out int targetCell))
         {
@@ -282,17 +311,17 @@ public partial class IslandVoyage : MonoBehaviour
     private IEnumerable<int> Neighbors(int cell) => world.Neighbors(cell);
     public bool SailTo(int target)
     {
-        if (!IsReady || settlement?.IsAshore == true || !Water(target)) { status = "Choose a water cell"; return false; }
+        if (!IsReady || settlement?.IsAshore == true || !Water(target)) { status = "Выберите клетку воды"; return false; }
 
         int start = route.Count > 0 ? route.Peek() : currentCell;
         var path = FindWaterPath(start, target);
-        if (path == null) { status = "No water route"; return false; }
+        if (path == null) { status = "Морского пути нет"; return false; }
         bool moving = route.Count > 0;
         route.Clear();
         if (moving) route.Enqueue(start);
         foreach (int cell in path) route.Enqueue(cell);
         settlement?.OnVoyageDestinationChanged(target);
-        status = "Sailing";
+        status = "Корабль идёт по курсу";
         return true;
     }
 
@@ -328,30 +357,68 @@ public partial class IslandVoyage : MonoBehaviour
     private bool MarkMapCell(int cell)
     {
         if (!explored.Add(cell)) return false;
-        if (minimap != null) minimap.SetPixel(cell % world.Width, cell / world.Width, MapColors[(int)Tile(cell).type]);
+        if (HasMapTexture) minimap.SetPixel(cell % world.Width, cell / world.Width, MapCellColor(cell));
         mapDirty = true;
         return true;
     }
 
+    bool HasMapTexture => minimap != null && minimap.width == world.Width && minimap.height == world.Height;
+
     internal Texture2D ReadMapTexture()
     {
-        if (mapDirty && minimap != null) { minimap.Apply(); mapDirty = false; }
+        if (!HasMapTexture)
+        {
+            if (minimap != null) Destroy(minimap);
+            minimap = new Texture2D(world.Width, world.Height, TextureFormat.RGBA32, false)
+            {
+                name = "Карта архипелага",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            RefreshMap();
+        }
+        else if (mapPaletteDirty) RefreshMap();
+        else if (mapDirty)
+        {
+            minimap.Apply();
+            mapDirty = false;
+        }
         return minimap;
     }
-    private static readonly Color[] MapColors =
+    Color RevealedMapColor(HexTileType tile) => tile switch
     {
-        new Color(0.10f, 0.37f, 0.43f), new Color(0.86f, 0.72f, 0.48f),
-        new Color(0.52f, 0.66f, 0.36f), new Color(0.19f, 0.39f, 0.26f),
-        new Color(0.47f, 0.53f, 0.50f), new Color(0.81f, 0.82f, 0.74f)
+        HexTileType.Sand => mapSand,
+        HexTileType.Grass => mapGrass,
+        HexTileType.Forest => mapForest,
+        HexTileType.Stone => mapStone,
+        HexTileType.Mountain => mapMountain,
+        _ => mapWater
     };
+
+    private Color MapCellColor(int cell)
+    {
+        if (campaignMode && (campaignDestinationIsland < 0 || world.IslandId(cell) != campaignDestinationIsland))
+            return mapSeaFog;
+
+        if (explored.Contains(cell)) return RevealedMapColor(Tile(cell).type);
+        return (campaignMode || showUnknownIslandOutlines) && world.IsLand(cell) ? mapLandFog : mapSeaFog;
+    }
 
     private void RefreshMap()
     {
-        if (minimap == null) return;
-        for (int i = 0; i < world.Width * world.Height; i++)
-            minimap.SetPixel(i % world.Width, i / world.Width,
-                explored.Contains(i) ? MapColors[(int)Tile(i).type] : new Color(0.04f, 0.04f, 0.06f));
+        if (!HasMapTexture) return;
+        var pixels = new Color32[world.Width * world.Height];
+        for (int cell = 0; cell < pixels.Length; cell++) pixels[cell] = MapCellColor(cell);
+        foreach (var island in world.Islands)
+        {
+            if (campaignMode ? island.Id != campaignDestinationIsland : !showUnknownIslandOutlines) continue;
+            foreach (int cell in island.Coast)
+                if (!explored.Contains(cell)) pixels[cell] = mapShoreFog;
+        }
+        minimap.SetPixels32(pixels);
         minimap.Apply();
+        mapDirty = false;
+        mapPaletteDirty = false;
     }
 
     public void ResetCameraView()

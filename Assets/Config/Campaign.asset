@@ -20,29 +20,29 @@ MonoBehaviour:
     dawnHour: 6
     sunsetAfterDawnHours: 14
     traceLimit: 100
-    portTrace: 5
-    houseTrace: 2
-    millTrace: 10
-    quarryTrace: 15
-    plankPathTrace: 1
-    otherBuildingTrace: 3
-    sealHullTrace: 5
+    portTrace: 2
+    houseTrace: 1
+    millTrace: 4
+    quarryTrace: 5
+    plankPathTrace: 0
+    otherBuildingTrace: 1
+    sealHullTrace: 2
     farmFutureTrace: 5
     fisheryFutureTrace: 4
     campFutureTrace: 2
     workshopFutureTrace: 6
-    repairLogs: 4
+    repairLogs: 2
     repairWoodHours: 2
     repairStoneHours: 3
     repairDeliveryHours: 1
     repairTrust: 15
     soloWorkForLanguage: 6
     yardStageHours: 1
-    yardSupportStone: 6
-    yardLegacySlipwayLogs: 4
-    yardHullBoards: 24
-    yardRiggingRope: 8
-    yardSailcloth: 4
-    yardSealResin: 4
-    yardProvisionsFish: 8
+    yardSupportStone: 18
+    yardLegacySlipwayLogs: 2
+    yardHullBoards: 52
+    yardRiggingRope: 18
+    yardSailcloth: 10
+    yardSealResin: 9
+    yardProvisionsFish: 22
     minimumLaunchSeconds: 600

@@ -24,7 +24,7 @@ public partial class IslandVoyage
     private readonly Dictionary<int, Discovery> discoveries = new();
     private readonly HashSet<int> visibleLand = new();
     private const float FogLift = .008f;
-    private const float MountainFogHeight = .75f;
+
     private readonly Dictionary<int, int> fogVertices = new();
     private readonly List<Vector3> fogPoints = new();
     private readonly List<Color32> fogColors = new();
@@ -55,15 +55,6 @@ public partial class IslandVoyage
         var indices = new List<int>();
         var layout = world.GridLayout;
         float height = world.LandSurfaceHeight + FogLift * world.HexSize;
-        var ridges = new Dictionary<Vector2Int, float>();
-        foreach (var island in world.Islands)
-            foreach (int cell in island.Cells)
-            {
-                if (Tile(cell).type != HexTileType.Mountain) continue;
-                for (int i = 0; i < HexGridLayout.CornerCount; i++)
-                    ridges[layout.CornerKey(cell % world.Width, cell / world.Width, i)] = .55f * world.HexSize;
-            }
-
         foreach (var island in world.Islands)
             foreach (int cell in island.Cells)
             {
@@ -71,13 +62,12 @@ public partial class IslandVoyage
                 int start = fogPoints.Count;
                 fogVertices.Add(cell, start);
                 Vector3 center = tile.worldPosition;
-                center.y = height + (tile.type == HexTileType.Mountain ? MountainFogHeight * world.HexSize : 0f);
+                center.y = height;
                 fogPoints.Add(fogFilter.transform.InverseTransformPoint(center));
                 for (int i = 0; i < HexGridLayout.CornerCount; i++)
                 {
                     Vector2Int key = layout.CornerKey(cell % world.Width, cell / world.Width, i);
-                    ridges.TryGetValue(key, out float ridge);
-                    fogPoints.Add(fogFilter.transform.InverseTransformPoint(layout.CornerPosition(key, height + ridge)));
+                    fogPoints.Add(fogFilter.transform.InverseTransformPoint(layout.CornerPosition(key, height)));
                     indices.Add(start);
                     indices.Add(start + 1 + (i + 1) % HexGridLayout.CornerCount);
                     indices.Add(start + 1 + i);
@@ -97,67 +87,35 @@ public partial class IslandVoyage
         ? fogFilter.transform.TransformPoint(fogPoints[start])
         : world.CellPosition(cell);
 
-    internal bool TryPickRaisedFog(Ray ray, out int picked)
-    {
-        picked = -1;
-        if (fogFilter == null || fogVertices.Count == 0 || ray.direction.y >= -.05f) return false;
-
-        float floor = world.LandSurfaceHeight + FogLift * world.HexSize;
-        float bottom = (floor - ray.origin.y) / ray.direction.y;
-        if (bottom < 0f) return false;
-        float top = Mathf.Max(0f, bottom + MountainFogHeight * world.HexSize / ray.direction.y);
-        Vector3 first = ray.GetPoint(top);
-        Vector3 last = ray.GetPoint(bottom);
-        int samples = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(first, last) / world.HexSize));
-
-
-        var candidates = new HashSet<int>();
-        var layout = world.GridLayout;
-        for (int i = 0; i <= samples; i++)
-            if (layout.TryGetCell(Vector3.Lerp(first, last, (float)i / samples), out int cell))
-            {
-                candidates.Add(cell);
-                candidates.UnionWith(layout.Neighbors(cell));
-            }
-
-        var frame = fogFilter.transform;
-        var localRay = new Ray(frame.InverseTransformPoint(ray.origin), frame.InverseTransformVector(ray.direction));
-        float closest = float.PositiveInfinity;
-        foreach (int cell in candidates)
-        {
-            if (visibleLand.Contains(cell) || !fogVertices.TryGetValue(cell, out int start) ||
-                !world.IsMountain(cell) && !layout.Neighbors(cell).Any(world.IsMountain)) continue;
-
-            Vector3 center = fogPoints[start];
-            for (int corner = 0; corner < HexGridLayout.CornerCount; corner++)
-            {
-                Vector3 a = fogPoints[start + 1 + corner];
-                Vector3 b = fogPoints[start + 1 + (corner + 1) % HexGridLayout.CornerCount];
-                if (!HitsFogTriangle(localRay, center, a, b, out float distance) || distance >= closest) continue;
-                picked = cell;
-                closest = distance;
-            }
-        }
-        return picked >= 0;
-    }
-
-    private static bool HitsFogTriangle(Ray ray, Vector3 center, Vector3 a, Vector3 b, out float distance)
-    {
-        var plane = new Plane(center, a, b);
-        if (!plane.Raycast(ray, out distance)) return false;
-        Vector3 point = ray.GetPoint(distance);
-        return Vector3.Dot(plane.normal, Vector3.Cross(a - center, point - center)) >= -1e-5f &&
-            Vector3.Dot(plane.normal, Vector3.Cross(b - a, point - a)) >= -1e-5f &&
-            Vector3.Dot(plane.normal, Vector3.Cross(center - b, point - b)) >= -1e-5f;
-    }
-
-
     [SerializeField, Tooltip("Корни имён островов. Порядок корней связан с именами в сохранениях.")]
     private IslandNamingConfig islandNamingConfig;
     private IslandNamingConfig.Values naming;
+    private int campaignHomeIsland = -1, campaignDestinationIsland = -1;
+    private string campaignDestinationName = "";
+    internal string CampaignTargetName => CampaignMapTargetCell >= 0 ? campaignDestinationName : "";
+
+    internal void SetCampaignDestination(int island, string name)
+    {
+        if (campaignDestinationIsland != island) mapPaletteDirty = true;
+        campaignDestinationIsland = island;
+        campaignDestinationName = name;
+        if (discoveries.TryGetValue(island, out var entry) && entry.name != name)
+        {
+            entry.name = name;
+            JournalVersion++;
+        }
+    }
+
+    internal bool CanLandOn(int cell)
+    {
+        if (!campaignMode) return true;
+        int island = world.IslandId(cell);
+        return island >= 0 && (island == campaignHomeIsland || island == campaignDestinationIsland);
+    }
 
     internal string NameForIsland(int id)
     {
+        if (id >= 0 && id == campaignDestinationIsland) return campaignDestinationName;
 
         uint hash = unchecked((uint)world.Seed * 0x9e3779b9u);
         hash ^= hash >> 16;
@@ -170,7 +128,7 @@ public partial class IslandVoyage
         string name = NameForIsland(id);
         discoveries.Add(id, new Discovery { islandId = id, name = name });
         JournalVersion++;
-        status = "Открыт остров " + name;
+        if (!campaignMode || id == campaignDestinationIsland) status = "Открыт остров " + name;
         var newlyVisible = new HashSet<int>();
         foreach (int coast in world.Islands[id].Coast)
         {
@@ -215,6 +173,7 @@ public partial class IslandVoyage
             entry.visited = true;
             bool forest = false, stone = false;
             var shore = world.LandPatch(cell, Balance.LandingRevealRings);
+            world.IncludeSmallFogPockets(shore, id, visibleLand.Contains);
             RevealLand(shore);
             foreach (int next in shore)
             {
@@ -233,7 +192,9 @@ public partial class IslandVoyage
     {
         if (islandId < 0 || world.IslandId(cell) != islandId || visibleLand.Contains(cell)) return;
         if (!world.Neighbors(cell).Any(visibleLand.Contains)) return;
-        RevealLand(world.LandPatch(cell, Balance.ScoutRadius));
+        var reveal = world.LandPatch(cell, Balance.ScoutRadius);
+        world.IncludeSmallFogPockets(reveal, islandId, visibleLand.Contains);
+        RevealLand(reveal);
     }
 
     internal void RevealLand(IEnumerable<int> cells)

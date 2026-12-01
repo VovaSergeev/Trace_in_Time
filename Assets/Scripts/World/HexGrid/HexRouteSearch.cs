@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 
-// Поиск в ширину и алгоритм Дейкстры адаптированы из примеров Amit Patel, Red Blob Games (Apache-2.0).
-// https://www.redblobgames.com/pathfinding/a-star/implementation.html
+
+
 internal static class HexRouteSearch
 {
 

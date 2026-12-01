@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 public partial class HexWorldGenerator
@@ -30,6 +31,36 @@ public partial class HexWorldGenerator
 
     public int IslandId(int cell) => islandByCell != null && cell >= 0 && cell < islandByCell.Length
         ? islandByCell[cell] : -1;
+
+    internal void IncludeSmallFogPockets(HashSet<int> reveal, int island, System.Func<int, bool> isVisible)
+    {
+        const int maxPocketSize = 3;
+        var candidates = new HashSet<int>();
+        foreach (int cell in reveal)
+            foreach (int next in Neighbors(cell))
+                if (Hidden(next)) candidates.Add(next);
+
+        var checkedCells = new HashSet<int>();
+        var pocket = new List<int>(maxPocketSize + 1);
+        foreach (int seed in candidates)
+        {
+            if (checkedCells.Contains(seed) || !Hidden(seed)) continue;
+            pocket.Clear();
+            pocket.Add(seed);
+            for (int i = 0; i < pocket.Count && pocket.Count <= maxPocketSize; i++)
+                foreach (int next in Neighbors(pocket[i]))
+                {
+                    if (!Hidden(next) || pocket.Contains(next)) continue;
+                    pocket.Add(next);
+                    if (pocket.Count > maxPocketSize) break;
+                }
+            checkedCells.UnionWith(pocket);
+            if (pocket.Count <= maxPocketSize) reveal.UnionWith(pocket);
+        }
+
+        bool Hidden(int cell) => IsLand(cell) && IslandId(cell) == island &&
+            !isVisible(cell) && !reveal.Contains(cell);
+    }
 
     internal HashSet<int> LandPatch(int center, int rings)
     {
@@ -112,7 +143,6 @@ public partial class HexWorldGenerator
         float irregularity = profile.IslandIrregularity;
         float waterThreshold = profile.WaterHeight;
         float beachHeight = profile.SandHeight;
-        float heightLimit = profile.MaxHeight;
         int worldSeed = Seed;
         tiles = new HexTileData[Width, Height];
         for (int r = 0; r < Height; r++)
@@ -188,15 +218,61 @@ public partial class HexWorldGenerator
                 foreach (int neighbor in layout.Neighbors(cell))
                     if (islandByCell[neighbor] < 0) { beach = true; break; }
                 if (beach) coast.Add(cell);
-                tile.type = beach ? HexTileType.Sand : distance < radius * .30f || cover > .53f
-                    ? HexTileType.Mountain : cover < -.18f ? HexTileType.Grass : HexTileType.Forest;
-                tile.terrainHeight = Mathf.Lerp(beachHeight, heightLimit, Mathf.Clamp01(1 - distance / radius));
+                tile.type = beach ? HexTileType.Sand : cover < -.18f ? HexTileType.Grass : HexTileType.Forest;
+                tile.terrainHeight = beach ? beachHeight : tile.type == HexTileType.Grass
+                    ? profile.GrassHeight : profile.ForestHeight;
                 tiles[q, r] = tile;
             }
 
+            PlaceRockGroups(id, land, coast);
             regions.Add(new IslandInfo(id, center, actualRadius, land, coast));
         }
 
         islands = regions.AsReadOnly();
+    }
+
+    private void PlaceRockGroups(int island, List<int> land, List<int> coast)
+    {
+        var profile = Profile;
+        var random = new System.Random(unchecked(Seed * 397 ^ island));
+        int groupCount = random.Next(profile.MinRockGroups, profile.MaxRockGroups + 1);
+        var interior = new HashSet<int>(land);
+        interior.ExceptWith(coast);
+        var candidates = land.Where(interior.Contains).ToList();
+        var starts = new List<int>(groupCount);
+
+        while (starts.Count < groupCount && candidates.Count > 0)
+        {
+            int start = starts.Count == 0 ? candidates[random.Next(candidates.Count)]
+                : candidates.OrderByDescending(cell => starts.Min(other =>
+                    (CellPosition(cell) - CellPosition(other)).sqrMagnitude)).First();
+            starts.Add(start);
+            var neighbors = new HashSet<int>(Neighbors(start));
+            candidates.RemoveAll(cell => cell == start || neighbors.Contains(cell));
+        }
+
+        var rocks = new HashSet<int>(starts);
+        foreach (int start in starts)
+        {
+            var group = new List<int> { start };
+            int size = random.Next(1, profile.MaxRockGroupSize + 1);
+            while (group.Count < size)
+            {
+                var edge = group.SelectMany(Neighbors).Distinct().Where(cell =>
+                    interior.Contains(cell) && !rocks.Contains(cell) &&
+                    Neighbors(cell).All(next => !rocks.Contains(next) || group.Contains(next))).ToArray();
+                if (edge.Length == 0) break;
+                int next = edge[random.Next(edge.Length)];
+                group.Add(next);
+                rocks.Add(next);
+            }
+        }
+
+        foreach (int cell in rocks)
+        {
+            ref var tile = ref tiles[cell % Width, cell / Width];
+            tile.type = HexTileType.Mountain;
+            tile.terrainHeight = profile.MaxHeight;
+        }
     }
 }

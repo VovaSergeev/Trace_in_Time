@@ -5,6 +5,8 @@ public sealed partial class StoryOpening
 {
     [SerializeField] private Transform villageAnchor;
     [SerializeField] private Transform fixedLandmarks;
+    [SerializeField, Tooltip("Объект сломанного причала, размещённый в сцене.")]
+    private Transform damagedYardScene;
     [SerializeField] private Light campfireLight;
 
     private readonly Dictionary<string, Queue<Transform>> landmarkSlots = new();
@@ -15,10 +17,11 @@ public sealed partial class StoryOpening
         if (fixedLandmarks == null) return;
         foreach (Transform slot in fixedLandmarks)
         {
+            slot.gameObject.SetActive(false);
+            if (slot == campfireScene || slot == damagedYardScene) continue;
             if (!landmarkSlots.TryGetValue(slot.name, out var slots))
                 landmarkSlots.Add(slot.name, slots = new Queue<Transform>());
             slots.Enqueue(slot);
-            slot.gameObject.SetActive(false);
         }
         fixedLandmarks.gameObject.SetActive(true);
     }
@@ -36,6 +39,6 @@ public sealed partial class StoryOpening
 
     private static bool IsFixedModel(string label) => label is
         "Дом старейшины" or "Старейшина" or "Помощник племени" or "Машина времени" or
-        "Костёр" or "Рынок" or "Дым над деревней" or "Смоляной пень" or "Смола" or
+        "Рынок" or "Дым над деревней" or "Смоляной пень" or "Смола" or
         "Лесоруб племени" or "Рабочий племени";
 }

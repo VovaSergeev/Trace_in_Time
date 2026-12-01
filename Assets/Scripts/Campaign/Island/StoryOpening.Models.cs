@@ -9,8 +9,12 @@ public sealed partial class StoryOpening
     private GameObject fisheryWorksModel;
     [SerializeField, Tooltip("Склад целиком, включая стены, крышу и ящики, если они нужны.")]
     private GameObject warehouseModel;
-    [SerializeField, Tooltip("Костёр целиком. Если в префабе нет света, игра добавит свет плейсхолдера.")]
-    private GameObject campfireModel;
+    [SerializeField, Tooltip("Объект костра, размещённый в сцене.")]
+    private Transform campfireScene;
+    [SerializeField, Min(.1f), Tooltip("Размер костра относительно гекса.")]
+    private float campfireFootprint = .78f;
+    [SerializeField, Min(0f), Tooltip("Множитель света костра на земле и объектах ночью.")]
+    private float campfireBrightness = 1.6f;
     [SerializeField, Tooltip("Рынок целиком, включая навес и прилавок.")]
     private GameObject marketModel;
     [SerializeField, Tooltip("Машина времени на сюжетной площадке. При пустом поле используется прежний каменный круг.")]
@@ -29,8 +33,11 @@ public sealed partial class StoryOpening
     private GameObject campModel;
     [SerializeField, Tooltip("Мастерская на поляне.")]
     private GameObject workshopModel;
-    [SerializeField, Tooltip("Лесопилка в основном поселении.")]
+    [SerializeField, Tooltip("Мастерская поселения, включая наковальню.")]
+    private GameObject craftWorkshopModel;
+    [SerializeField, Tooltip("Пильня для изготовления досок из брёвен.")]
     private GameObject sawmillModel;
+    [SerializeField, Tooltip("Лесопилка для рубки леса в радиусе.")] private GameObject loggingCampModel;
     [SerializeField, Tooltip("Постройка лесозаготовки у рощи.")]
     private GameObject loggingModel;
     [SerializeField, Tooltip("Ферма в старом режиме поселения.")]
@@ -44,23 +51,15 @@ public sealed partial class StoryOpening
     [SerializeField, Tooltip("Деревенский причал после ремонта.")]
     private GameObject repairedDockModel;
 
-    [Header("Префабы · люди и транспорт")]
-    [SerializeField, Tooltip("Старейшина. Поставь начало координат у ног.")]
-    private GameObject elderModel;
-    [SerializeField, Tooltip("Помощник племени.")]
-    private GameObject helperModel;
-    [SerializeField, Tooltip("Первый рабочий основного поселения.")]
-    private GameObject firstWorkerModel;
-    [SerializeField, Tooltip("Второй рабочий основного поселения.")]
-    private GameObject secondWorkerModel;
-    [SerializeField, Tooltip("Носильщик. Локальная ось +Z направлена по маршруту.")]
-    private GameObject carrierModel;
-    [SerializeField, Tooltip("Накладная модель груза носильщика.")]
+    [Header("Префабы · транспорт")]
+    [SerializeField, Tooltip("Модель груза на маршруте доставки.")]
     private GameObject cargoModel;
 
     [Header("Префабы · верфь")]
-    [SerializeField, Tooltip("Верфь до ремонта.")]
+    [SerializeField, Tooltip("Верфь до ремонта. Для сценового причала местная +Z смотрит в море, центр XZ на клетке, ватерлиния на Y = 0.")]
     private GameObject damagedYardModel;
+    [SerializeField, Min(.1f), Tooltip("Ширина сломанного причала по самой длинной стороне, в долях размера гекса.")]
+    private float damagedYardFootprint = 1.65f;
     [SerializeField, Tooltip("Верфь до первого заказа.")]
     private GameObject emptyYardModel;
     [SerializeField, Tooltip("Верфь с готовым стапелем.")]
@@ -87,8 +86,6 @@ public sealed partial class StoryOpening
     private GameObject resinStumpModel;
     [SerializeField, Tooltip("Отдельный видимый запас смолы.")]
     private GameObject resinModel;
-    [SerializeField, Tooltip("Сегмент тропы между соседними клетками. Локальная ось +Z направлена вдоль тропы.")]
-    private GameObject dirtTrailModel;
     [SerializeField, Tooltip("Дощатый настил на клетке целиком. Локальная ось +Z направлена к складу.")]
     private GameObject plankPathModel;
 
@@ -150,6 +147,8 @@ public sealed partial class StoryOpening
         Building.FisheryWorks => fisheryWorksModel,
         Building.House => settlementHouseModel,
         Building.Mill => sawmillModel,
+        Building.LoggingCamp => loggingCampModel,
+        Building.CraftWorkshop => craftWorkshopModel,
         Building.Planks => plankPathModel,
         Building.Warehouse => warehouseModel,
         Building.Flax => flaxYardModel,

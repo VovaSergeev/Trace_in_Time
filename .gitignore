@@ -1,0 +1,17 @@
+/Library/
+/Temp/
+/Logs/
+/UserSettings/
+/Obj/
+/obj/
+/Build/
+/Builds/
+/.vs/
+/.vsconfig
+*.sln
+*.csproj
+*.user
+/.campaign.json
+/.campaign.json.bak
+/.voyage.json
+/.voyage.json.bak

@@ -75,7 +75,34 @@ public sealed partial class StoryOpening : MonoBehaviour
         SetMenuBackdrop(true);
         bool hasCampaign = File.Exists(savePath) || File.Exists(savePath + ".bak");
         panel.MainMenu(hasCampaign ? null : () => ShowPrologue(0), hasCampaign ? () => Begin(true) : null,
-            hasCampaign ? ConfirmNew : null);
+            hasCampaign ? ConfirmNew : null, QuitGame);
+    }
+
+    void QuitGame()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
+
+    void ReturnToMainMenu()
+    {
+        if (!playing || restoring || resolvingHours) return;
+
+        Save();
+        if (saveFailed)
+        {
+            modal = true;
+            worldClick.Cancel();
+            panel.Show("Сохранение не удалось", "Попробуйте выйти в меню ещё раз. Игра остаётся открытой.", true);
+            panel.Action("В игру", () => { if (Shore != null) ShowShore(); else Hud(); });
+            return;
+        }
+
+        playing = false;
+        SceneManager.LoadScene(gameObject.scene.name);
     }
 
     void ConfirmNew()
@@ -90,7 +117,9 @@ public sealed partial class StoryOpening : MonoBehaviour
         var pages = Dialogues.Get("prologue").lines;
         if (index == pages.Length)
         {
-            Begin(false);
+            panel.Show("Управление мышью",
+                "Щелчок ЛКМ — выбрать клетку или объект.\nУдерживайте ЛКМ и двигайте мышь — переместить камеру.\nПравая кнопка или нажатое колёсико + движение — повернуть камеру.\nПрокрутка колёсика — приблизить или отдалить.\nУдерживайте колёсико в диалоге, чтобы пропустить реплики.", true);
+            panel.Action("На берег", () => Begin(false));
             return;
         }
 
@@ -100,7 +129,7 @@ public sealed partial class StoryOpening : MonoBehaviour
         string caption = pages[index].text;
         int words = caption.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Length;
         float seconds = Mathf.Max(8f, 1.5f + words * (60f / 170f));
-        panel.PrologueFrame(index, caption, seconds, () => ShowPrologue(index + 1));
+        panel.PrologueFrame(index, caption, seconds, () => ShowPrologue(index + 1), () => ShowPrologue(pages.Length));
     }
 
     void Begin(bool resume)
@@ -118,7 +147,7 @@ public sealed partial class StoryOpening : MonoBehaviour
             world.BeginArchipelago(world.RollCampaignSeed());
             bool found = FindIsland(true, true, requireQuarryCliff: true, spreadResources: true, villageDistrict: true, inland: true) &&
                 FindExpeditionCourse() != null;
-            if (!found) { Failure("Не найден остров с доступной деревней, лесом, верфью и скалами."); return; }
+            if (!found) { Failure("Не найден остров с доступной деревней, лесом, причалом и скалами."); return; }
             LocateClearing();
             progress = new StoryProgress {
                 seed = world.Seed, width = world.Width, height = world.Height, terrain = world.TerrainSignature,
@@ -130,13 +159,16 @@ public sealed partial class StoryOpening : MonoBehaviour
         if (progress == null) { Failure("Сохранение не подходит к этой карте."); return; }
         SetMenuBackdrop(false);
         restoring = true;
-        int berth = world.Neighbors(Shore == null ? beach : tribalShipyard).First(n => !world.IsLand(n));
-        voyage.StartCampaign(beach, berth, progress.worldState);
+        int berth = Shore?.singleTribeLayout == true ? CampaignShipBerth() :
+            world.Neighbors(Shore == null ? beach : tribalShipyard).First(n => !world.IsLand(n));
+        if (Shore?.singleTribeLayout == true && destinationLand < 0) FindExpeditionCourse();
+        voyage.StartCampaign(beach, berth, destinationLand, Dialogues.Get("expedition.destination").title, progress.worldState);
         PrepareFixedLandmarks();
         settlement.Landed += OnCampaignLanding;
         settlement.Boarded += ShowExpeditionHud;
         settlement.InteractionFeedback += ShowIslandFeedback;
         voyage.CampaignAutosave += Save;
+        voyage.MapVisibilityChanged += ShowCampaignMap;
         voyage.SetShipVisible(Shore?.expeditionStarted == true);
         viewingExpedition = Shore?.expeditionStarted == true && !settlement.OwnsLand(beach);
         if (viewingExpedition && !settlement.IsAshore) voyage.ShowSailingView(cameraRig);
@@ -161,17 +193,21 @@ public sealed partial class StoryOpening : MonoBehaviour
         LocateFoodSites(Shore?.singleTribeLayout == true);
         if (Shore != null && !Shore.singleTribeLayout) PrepareMeadows();
         if (progress.farm != Method.None) DrawFoodBuilding(true);
-        if (progress.fishery != Method.None && (Shore == null || Shore.step < ShoreStep.Angler)) DrawFoodBuilding(false);
+        if (progress.fishery != Method.None && Shore?.singleTribeLayout != true &&
+            (Shore == null || Shore.step < ShoreStep.Angler)) DrawFoodBuilding(false);
         if (cameraRig != null && !viewingExpedition) { cameraRig.SetTarget(null); cameraRig.FocusAt(world.CellPosition(progress.cell)); }
         if (progress.logging) BuildLogging();
         if (Shore != null)
         {
             if (destinationLand < 0) FindExpeditionCourse();
+            RefreshExpeditionTarget();
             RestoreShore();
         }
         cameraRig?.SnapToGameplayView();
         restoring = false;
         playing = true;
+        panel.BindCampaignExit(ReturnToMainMenu);
+        UpdateShiftLighting(1f);
         if (!resume || generatedMeadows || saveAfterRestore)
         {
             saveAfterRestore = false;
@@ -235,7 +271,7 @@ public sealed partial class StoryOpening : MonoBehaviour
     HexTileType TerrainAt(int cell) => world.GetTile(cell % world.Width, cell / world.Width).type;
 
     bool StartingLandmark(int cell) => Shore?.singleTribeLayout == true &&
-        (cell == platform || cell == tribalShipyard || IsResinSite(cell) || IsVillageDistrict(cell));
+        (cell == platform || cell == tribalShipyard || IsResinSite(cell) || IsVillageDistrict(cell) || villageHomeCells.Contains(cell));
 
     bool TryPlaceStartingSites(IReadOnlyList<int> woodland, bool preferNaturalStone, bool requireQuarryCliff, bool spreadResources, bool villageDistrict, bool inland)
     {
@@ -341,6 +377,8 @@ public sealed partial class StoryOpening : MonoBehaviour
 
         startingWarehouse = Pick(openSites.Where(c => c != startingVillage && c != tribalShipyard && c != oldStoneSite));
         if (startingWarehouse < 0) return false;
+        if (villageDistrict && world.Neighbors(villageFire).Count(c => IsVillageHomeLot(c, startingVillage)) < VillageHomeCount)
+            return false;
         if (spreadResources && !land.Any(c => distance[c] >= 5 && !IsResinSite(c) && !IsVillageDistrict(c) && c != platform &&
                 c != startingVillage && c != tribalShipyard && c != startingWarehouse &&
                 (TerrainAt(c) == HexTileType.Grass || TerrainAt(c) == HexTileType.Forest) &&
@@ -469,7 +507,8 @@ public sealed partial class StoryOpening : MonoBehaviour
 
         LocateVillage(shore);
         LocateFoodSites(singleTribe);
-        int port = shore.portSitePlusOne > 0 ? shore.portSitePlusOne - 1 : fishingSite >= 0 ? fishingSite : beach;
+        int port = singleTribe ? tribalShipyard :
+            shore.portSitePlusOne > 0 ? shore.portSitePlusOne - 1 : fishingSite >= 0 ? fishingSite : beach;
         if (ResolveWarehouseSite(shore) < 0 ||
             (shore.yardStage > 0 && !world.Neighbors(port).Any(cell => !world.IsLand(cell))))
             return false;
@@ -508,6 +547,7 @@ public sealed partial class StoryOpening : MonoBehaviour
         }
         try
         {
+            if (Shore?.singleTribeLayout == true) SyncWarehouseTotals();
             progress.worldState = voyage.CaptureVoyage();
             GameSaveStorage.Write(savePath, progress, preserveBackup);
             preserveBackup = false;
@@ -690,13 +730,16 @@ public sealed partial class StoryOpening : MonoBehaviour
     {
         modal = true;
         panel.Show("Журнал экспедиции","Освободить коллег из плена.\nНайти части машины в трёх древних сооружениях: 0/3.\nВернуться на площадку стартового острова." + (progress.stage == 1 ? "\n\nОсмотреть берег." : progress.stage == 2 ? "\n\nСобрать первые ветки в роще." : "\n\n" + VillageQuest()),true);
-        panel.Action("Открытые места", () => ShowDiscoveryJournal(Journal));
         panel.Action("На остров", Hud);
     }
 
     void Update()
     {
-        if (playing && Shore != null) TickShore(Time.deltaTime);
+        if (playing && Shore != null)
+        {
+            TickShore(Time.deltaTime);
+            UpdateShiftLighting(1f - Mathf.Exp(-6f * Time.unscaledDeltaTime));
+        }
         if (!playing || modal) { CancelWorldPointer(); return; }
         if (Shore == null) TickIndustry(Time.deltaTime);
         if (modal || Time.frameCount <= lastUiFrame || !WorldPointer.TryRead(out var pointer))
@@ -715,7 +758,8 @@ public sealed partial class StoryOpening : MonoBehaviour
             !view.pixelRect.Contains(pointer.Position) || WorldPointer.IsOverUi(pointer.Position);
         bool picked = world.TryPickFromScreen(view, pointer.Position, blocked, out int cell);
         if (settlement != null)
-            settlement.ShowHover(plannedBuilding == Building.None && picked ? cell : -1);
+            settlement.ShowHover(plannedBuilding == Building.None && picked &&
+                (!IsVillageDecoration(cell) || !IsExplored(cell)) ? cell : -1);
         if (plannedBuilding != Building.None)
             UpdateBuildPreview(picked && IsExplored(cell) ? cell : -1);
 
@@ -723,10 +767,7 @@ public sealed partial class StoryOpening : MonoBehaviour
         {
             Ray ray = view.ScreenPointToRay(pointer.Position);
             if (plannedBuilding == Building.None && TryBoardShip(ray)) return;
-            if (explored != null && plannedBuilding == Building.None &&
-                voyage.TryPickRaisedFog(ray, out int fogCell))
-                OpenSite(fogCell);
-            else if (picked) OpenSite(cell);
+            if (picked) OpenSite(cell);
             else panel.ClearMapSelection();
         }
     }
@@ -738,7 +779,11 @@ public sealed partial class StoryOpening : MonoBehaviour
         if (settlement != null) settlement.ClearHover();
     }
 
-    void OnDisable() => CancelWorldPointer();
+    void OnDisable()
+    {
+        CancelWorldPointer();
+        Shader.SetGlobalVector("_VillageFireGlow", Vector4.zero);
+    }
 
     void OnApplicationFocus(bool focused)
     {
@@ -747,8 +792,8 @@ public sealed partial class StoryOpening : MonoBehaviour
 
     void OpenSite(int target,bool explicitVillage = false)
     {
-        if (Shore?.exploration == true && ShoreTutorialActive && !IsExplored(target) && target != tutorialScoutCell)
-            return;
+        if (Shore?.singleTribeLayout == true && !CanUseTutorialCell(target)) return;
+        if (IsVillageDecoration(target) && IsExplored(target)) return;
         panel.ClearMapSelection();
         if (viewingExpedition) return;
         int island = world.IslandId(beach);
@@ -758,13 +803,6 @@ public sealed partial class StoryOpening : MonoBehaviour
         if (OpenUnexplored(target)) return;
         if (!distance.ContainsKey(target))
         {
-            if (Shore?.singleTribeLayout == true && Shore.step >= ShoreStep.Crew &&
-                plannedBuilding == Building.None && QuarryApproach(target) >= 0)
-            {
-                cameraRig?.FocusAt(world.CellPosition(target));
-                OpenQuarry(target);
-                return;
-            }
             if (Shore?.singleTribeLayout == true && Shore.step >= ShoreStep.Crew && plannedBuilding == Building.None &&
                 !world.IsLand(target) && world.Neighbors(target).Any(distance.ContainsKey)) OpenWorkHex(target);
             return;

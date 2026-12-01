@@ -43,6 +43,7 @@ public sealed partial class StoryOpening
 
     private void RemovePreview()
     {
+        HideLoggingRadius();
         if (preview == null) return;
         preview.SetActive(false);
         Destroy(preview);

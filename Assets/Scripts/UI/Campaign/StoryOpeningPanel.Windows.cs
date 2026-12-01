@@ -24,7 +24,8 @@ public sealed partial class StoryOpeningPanel
         public string key;
         public Button button;
         public Text caption, price, warning;
-        public RawImage picture, logs, boards;
+        public RawImage picture, logs, boards, stone;
+        public Text stonePrice;
     }
 
     [Header("Shipyard")]
@@ -47,6 +48,8 @@ public sealed partial class StoryOpeningPanel
         shiftClock.gameObject.SetActive(false);
         speedClock.gameObject.SetActive(false);
         campaignClock.gameObject.SetActive(false);
+        endShiftButton.onClick.RemoveAllListeners();
+        endShiftButton.gameObject.SetActive(false);
         endShift.gameObject.SetActive(false);
     }
 

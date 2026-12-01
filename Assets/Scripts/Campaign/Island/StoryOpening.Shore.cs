@@ -10,7 +10,6 @@ public sealed partial class StoryOpening
     float LoggingWork => Balance.FirstPlotWork;
     float CatchSeconds => Balance.LegacyCatchSeconds;
     [SerializeField] private Transform shoreMarker;
-    Transform firstCutter, secondCutter;
     float nextShoreLabel, nextShoreSave;
     ShoreState Shore => progress?.shore;
     bool keeperDialogueActive;
@@ -24,14 +23,15 @@ public sealed partial class StoryOpening
         && (state.saplingSite == 0 || (state.fields?.Contains(state.saplingSite - 1) == true && state.matureDay > 0))
         && (!state.expeditionStarted || state.singleTribeLayout && state.yardStage == ShipStageCount)
         && (!state.expeditionReached || state.expeditionStarted)
+        && (!state.expeditionFinaleSeen || state.expeditionReached)
         && Enum.IsDefined(typeof(ConstructionBriefing),state.constructionBriefing)
         && (state.constructionBriefing == ConstructionBriefing.None || state.singleTribeLayout && state.step >= ShoreStep.Crew)
-        && (state.shipments == null || state.shipments.Count == 0)
+        && (state.singleTribeLayout || state.shipments == null || state.shipments.Count == 0)
         && state.usedHours >= 0 && state.usedHours <= DailyHours &&
         (state.morningCargo == null || state.morningCargo.Length == 0 ||
             state.morningCargo.Length == Enum.GetValues(typeof(Cargo)).Length && state.morningCargo.All(n => n >= 0))
         && state.lastVillageTradeDay >= 0 && state.lastVillageTradeDay <= CampaignDays
-        && (state.resinHarvested == null || state.resinHarvested.Length == 0 || state.villageDistrict && state.resinHarvested.Length == resinSites.Count && state.resinHarvested.All(count => count >= 0 && count <= ResinPerSite))
+        && (state.resinHarvested == null || state.resinHarvested.Length == 0 || state.villageDistrict && state.resinHarvested.Length == resinSites.Count && state.resinHarvested.All(count => count >= 0 && count <= Mathf.Max(ResinPerSite, 8)))
         && ValidDailyOrder(state) && ValidRepairGather(state) && ValidHomestead(state) && ValidTransport(state)
         && (state.speed == 0 || state.speed == 1 || state.speed == 2 || state.speed == 4 || (state.singleTribeLayout && state.speed == 12));
 
@@ -87,15 +87,23 @@ public sealed partial class StoryOpening
         Shore.woodQueue ??= new List<int>();
         Shore.fields ??= new List<int>();
         Shore.houses ??= new List<int>();
+        if (Shore.singleTribeLayout) RestoreLoggingCamps();
         if (Shore.step >= ShoreStep.Port) ClearFirstForest();
         if (Shore.singleTribeLayout && Shore.repairWoodSeconds >= RepairWoodTime && Shore.fields.Contains(repairForest))
             world.GetComponent<HexNatureLayer>()?.ClearForBuilding(repairForest);
-        if (HasShorePort) DrawShorePort();
+        if (Shore.singleTribeLayout && Shore.step == ShoreStep.Port && HasShorePort)
+        {
+            Shore.step = Shore.anglers > 0 ? ShoreStep.House : ShoreStep.Angler;
+            saveAfterRestore = true;
+        }
+        if (!Shore.singleTribeLayout && HasShorePort) DrawShorePort();
         if (Shore.fisheryWorksSitePlusOne > 0) DrawFisheryWorks();
         foreach (int cell in Shore.fields) world.GetComponent<HexNatureLayer>()?.ClearForBuilding(cell);
         if (HasFirstShoreHouse) DrawShoreHouse(FirstHouseCell);
         foreach (int cell in Shore.houses) DrawShoreHouse(cell);
         if (Shore.hasMill) DrawMill(Shore.millCell);
+        if (HasLoggingCamp) DrawLoggingCamp(LoggingCampCell);
+        if (HasCraftWorkshop) DrawCraftWorkshop(CraftWorkshopCell);
         if (!Shore.singleTribeLayout) RestoreNeighbors();
         ConfigureCellOutline();
         RestoreTransport();
@@ -105,13 +113,18 @@ public sealed partial class StoryOpening
             saveAfterRestore = true;
         }
         RestoreQuarries();
-        foreach (int cliff in Shore.quarrySites) DrawQuarry(cliff);
+        if (Shore.singleTribeLayout) RestoreSiteWorkers();
+        foreach (int cliff in Shore.quarrySites)
+        {
+            var fields = Shore.quarryFields?.Where(site => site.cliff == cliff).ToArray();
+            if (fields == null || fields.Length == 0) DrawQuarry(cliff);
+            else foreach (var field in fields) DrawQuarry(cliff, field.cell);
+        }
         if (Shore.yardStage > 0) DrawShipyard();
         if (Shore.flaxSite > 0) DrawFlaxYard(Shore.flaxSite - 1);
-        firstCutter = CreateCampaignVisual(firstWorkerModel, "Лесоруб племени", grove) ??
-            Piece("Лесоруб племени", grove, PrimitiveType.Capsule, new Color(.24f,.55f,.45f), .22f,.48f);
-        secondCutter = CreateCampaignVisual(secondWorkerModel, "Рабочий племени", grove) ??
-            Piece("Рабочий племени", grove, PrimitiveType.Capsule, new Color(.62f,.43f,.25f), .22f,.48f);
+        if (Shore.facilities != null)
+            foreach (var site in Shore.facilities) DrawExtraFacility((Building)site.kind, site.cell);
+        RefreshLoggingCoverage();
         RestoreExploration();
         ShowShore();
     }
@@ -141,56 +154,43 @@ public sealed partial class StoryOpening
         if (boundaryMesh != null) Destroy(boundaryMesh);
     }
 
-    void PositionCrew()
-    {
-        bool hired = Shore.step >= ShoreStep.Crew;
-        firstCutter.gameObject.SetActive(hired && Residents > 0);
-        secondCutter.gameObject.SetActive(hired && Residents > 1);
-        if (!hired) return;
-        int Site(int worker)
-        {
-            if (worker < Shore.anglers) return FishingWorkCell;
-            worker -= Shore.anglers;
-            if (worker < Shore.sawyers) return Shore.millCell;
-            if (worker >= Shore.sawyers + Cutters && worker < Shore.sawyers + Cutters + Shore.flaxWorkers) return Shore.flaxSite - 1;
-            if (worker - Shore.sawyers < Cutters)
-                return Shore.woodQueue.Count > 0 ? Shore.woodQueue[0] : grove;
-            return village;
-        }
-        firstCutter.position = world.CellPosition(Site(0)) +
-            new Vector3(.34f, firstWorkerModel == null ? .24f : 0f, .18f) * world.HexSize;
-        secondCutter.position = world.CellPosition(Site(1)) +
-            new Vector3(-.34f, secondWorkerModel == null ? .24f : 0f, .18f) * world.HexSize;
-    }
-
     void ClearFirstForest()
     {
         world.GetComponent<HexNatureLayer>()?.ClearForBuilding(grove);
     }
 
     int FirstHouseCell => Shore.firstHouseSitePlusOne > 0 ? Shore.firstHouseSitePlusOne - 1 : grove;
-    int PortCell => Shore.portSitePlusOne > 0 ? Shore.portSitePlusOne - 1 : fishingSite >= 0 ? fishingSite : beach;
+    int PortCell => Shore.singleTribeLayout ? tribalShipyard :
+        Shore.portSitePlusOne > 0 ? Shore.portSitePlusOne - 1 : fishingSite >= 0 ? fishingSite : beach;
 
-    bool HasShorePort => Shore.step >= ShoreStep.Angler || Shore.singleTribeLayout && Shore.portSitePlusOne > 0;
+    bool HasShorePort => Shore.step >= ShoreStep.Angler || Shore.singleTribeLayout && progress.dockRepaired;
     bool HasFirstShoreHouse => Shore.step >= ShoreStep.Settled || Shore.singleTribeLayout && Shore.firstHouseSitePlusOne > 0;
     bool BriefedOnBuilding => Shore.singleTribeLayout && Shore.constructionBriefing == ConstructionBriefing.Complete;
-    bool AdvancedConstruction => BriefedOnBuilding ||
-        Shore.step == ShoreStep.Settled && Shore.constructionBriefing == ConstructionBriefing.None;
+    bool AdvancedConstruction => Shore.step == ShoreStep.Settled;
+    bool TeachingShore => Shore.singleTribeLayout && Shore.step < ShoreStep.Settled;
+    bool CanOpenConstruction => !TeachingShore || Shore.step == ShoreStep.House;
+    bool CanOpenCrew => Shore.step >= (Shore.singleTribeLayout ? ShoreStep.Angler : ShoreStep.Crew);
+    int LoggingCampCell => Shore.loggingCampSitePlusOne - 1;
+    bool HasLoggingCamp => Shore.loggingCampSitePlusOne > 0;
+    int CraftWorkshopCell => Shore.craftWorkshopSitePlusOne - 1;
+    bool HasCraftWorkshop => Shore.craftWorkshopSitePlusOne > 0;
 
     int FisheryWorksCell => Shore.fisheryWorksSitePlusOne - 1;
     int FishingWorkCell => FisheryWorksCell >= 0 ? FisheryWorksCell : PortCell;
-    bool FishingFromShore => FisheryWorksCell < 0 && !HasShorePort;
+    bool FishingFromShore => FisheryWorksCell < 0 && (!HasShorePort || Shore.singleTribeLayout && !TeachingShore);
     int FishingWorkYield => FisheryWorksCell >= 0 ? Balance.FisheryWorksYield :
-        FishingFromShore ? Balance.ShoreCatchYield : CatchYield;
+        FishingFromShore ? Balance.ShoreCatchYield : Shore.singleTribeLayout ? Balance.CampaignPortCatchYield : CatchYield;
     float FishingWorkRate => Shore.singleTribeLayout && FishingFromShore ? 1f / Balance.ShoreFishingHours : 1f;
-    float LoggingWorkRate => Shore.singleTribeLayout ? 1f / Balance.ShoreLoggingHours : 1f;
+    float LoggingWorkRate => Shore.singleTribeLayout ? 1f / Balance.MillLoggingHours : 1f;
 
-    const string FisheryWorksName = "Рыбацкая верфь";
+    const string FisheryWorksName = "Рыбацкий промысел";
 
-    void DrawFisheryWorks()
+    void DrawFisheryWorks() => DrawFisheryWorksAt(FisheryWorksCell);
+
+    void DrawFisheryWorksAt(int cell)
     {
-        var model = CreateCampaignBuilding(fisheryWorksModel,0,FisheryWorksName,FisheryWorksCell);
-        if (model != null) PositionPort(model.transform,FisheryWorksCell,fisheryWorksModel == null);
+        var model = CreateCampaignBuilding(fisheryWorksModel,0,FisheryWorksName,cell);
+        if (model != null) PositionPort(model.transform,cell,fisheryWorksModel == null);
     }
 
     void DrawShorePort()
@@ -237,6 +237,8 @@ public sealed partial class StoryOpening
 
     void ShowShore()
     {
+        showingCrewList = false;
+        crewPage = 0;
         inPersonalMenu = false;
         if (Shore.singleTribeLayout && progress.trace >= TraceLimit)
         {
@@ -281,15 +283,15 @@ public sealed partial class StoryOpening
         catalogOpen = false;
         PreviewWarehouseRoute(-1);
         if (plannedBuilding == Building.None || progress.day > CampaignDays) RemovePreview();
-        PositionCrew();
         var step = Shore.step;
-        bool hideCrewObjective = Shore.singleTribeLayout && step == ShoreStep.Crew && plannedBuilding == Building.None;
+        bool hasPlannedBuilding = plannedBuilding != Building.None;
         lastUiFrame = Time.frameCount;
         worldClick.Cancel();
         modal = step == ShoreStep.Language || step == ShoreStep.Talk || progress.day > CampaignDays;
         int target = -1;
+        bool teaching = Shore.singleTribeLayout && step < ShoreStep.Settled;
         string title = RepairQuestActive ? Dialogues.Get("elder.repair").Answer("1")
-            : Shore.keeperBriefed ? "Берег" : $"Берег · День {progress.day}";
+            : teaching ? "Обучение" : Shore.keeperBriefed ? "Берег" : $"Берег · День {progress.day}";
         string message;
         if (progress.day > CampaignDays)
         {
@@ -315,11 +317,11 @@ public sealed partial class StoryOpening
                 if (RepairQuestActive)
                 {
                     target = RepairObjective();
-                    message = RepairProgressText();
+                    message = RepairProgressText() + "\nЖурнал поручения — в доме старейшины.";
                     break;
                 }
                 target = village;
-                message = Shore.singleTribeLayout ? "Доберись до поселения и поговори со старейшиной"
+                message = Shore.singleTribeLayout ? "Найдите отмеченное поселение. Щёлкните по нему ЛКМ, чтобы поговорить со старейшиной."
                     : "Нажмите на отмеченную клетку племени. Первое знакомство бесплатно.\n" + WorkLabel();
                 break;
             case ShoreStep.Talk:
@@ -327,20 +329,38 @@ public sealed partial class StoryOpening
                 message = StoryDialogueData.Fill(Dialogues.Get("shore.legacyElder").text, ("work", WorkLabel()));
                 break;
             case ShoreStep.Crew:
-                if (!hideCrewObjective) target = grove;
-                message = hideCrewObjective ? "" : WorkLabel();
+                target = grove;
+                message = Shore.singleTribeLayout
+                    ? "Щёлкните по отмеченному лесу и выберите «Рубить». Брёвна сразу попадут на склад. Справа видно, сколько часов осталось."
+                    : WorkLabel();
                 break;
-            case ShoreStep.Port: message = "Постройте рыбацкий порт у воды."; break;
-            case ShoreStep.Angler: target = PortCell; message = "Назначьте рыбака в порт."; break;
-            case ShoreStep.House: message = "Постройте первый дом."; break;
-            default: message = Shore.singleTribeLayout ? (Shore.expeditionStarted ? "Экспедиция в пути" : "Цель · Подготовить судно на верфи") : HomesteadText(); break;
+            case ShoreStep.Port:
+                message = $"В «Строительстве» выберите рыбацкий порт ({Balance.PortLogs} бр.). Зелёный силуэт у воды покажет, где можно построить. Щёлкните и подтвердите.";
+                break;
+            case ShoreStep.Angler:
+                target = PortCell;
+                message = !Shore.singleTribeLayout
+                    ? "Откройте распределение рабочих и назначьте рыбака."
+                    : Shore.anglers == 0 ? "Щёлкните по причалу и нажмите на свободный портрет, чтобы назначить рыбака."
+                    : "Рыбак назначен. Нажмите «До рассвета», затем «Новый день». Улов попадёт на склад утром.";
+                break;
+            case ShoreStep.House:
+                message = Shore.singleTribeLayout && progress.wood < HouseCost
+                    ? $"Для первого дома нужно {HouseCost} брёвен. Заготовьте недостающее в ближайшем лесу."
+                    : $"Откройте «Строительство», выберите дом ({HouseCost} бр.) и поставьте его на свободной клетке. После этого займитесь добычей камня.";
+                break;
+            default:
+                message = Shore.singleTribeLayout
+                    ? CampaignNextTask()
+                    : HomesteadText();
+                break;
         }
         bool scoutingTarget = target >= 0 && !IsExplored(target);
         if (scoutingTarget)
         {
             target = FrontierToward(target);
             string scoutHint = $"Выберите светлый край тумана. Разведка участка стоит {ExplorationHours} ч.";
-            message = RepairQuestActive ? message + "\n" + scoutHint : scoutHint;
+            message += "\n" + scoutHint;
         }
         tutorialScoutCell = scoutingTarget ? target : -1;
         markerHighlight.startColor = markerHighlight.endColor = scoutingTarget ? new Color(.92f,.68f,.31f) : ObjectiveColor;
@@ -352,13 +372,14 @@ public sealed partial class StoryOpening
         }
         if (plannedBuilding != Building.None)
             message = plannedBuilding == Building.Port ? "Выберите свободное поле или песок у воды. Нажмите, чтобы поставить порт."
-                : plannedBuilding == Building.Quarry ? "Выберите свободное поле рядом со скалой."
+                : plannedBuilding == Building.Quarry ? "Выберите свободную клетку рядом с открытой скалой."
+                : plannedBuilding == Building.LoggingCamp ? "Выберите свободную клетку. Лесорубы смогут работать только в радиусе этой лесопилки."
                 : plannedBuilding == Building.Flax ? "Выберите поляну или вырубку для льняного двора."
                 : "Выберите свободное поле или песок. Нажмите, чтобы поставить здание.";
         panel.Show(title, ShoreText(message), modal && step != ShoreStep.Wake);
         if (!modal && HasStartingWarehouse)
         {
-            panel.IslandHud(OpenStocks);
+            panel.IslandHud(OpenStocks, true);
             RefreshStocks();
         }
         switch (step)
@@ -367,28 +388,27 @@ public sealed partial class StoryOpening
             case ShoreStep.Talk:
                 ShoreAction(Dialogues.Get("shore.legacyElder").Answer("continue"), step, () => AdvanceShore(ShoreStep.Crew));
                 break;
-            case ShoreStep.Angler: ShoreAction("Распределить рабочих", step, () => WorkerPanel("Рыбацкий порт")); break;
+            case ShoreStep.Angler when !Shore.singleTribeLayout:
+                ShoreAction("Распределить рабочих", step, () => WorkerPanel("Рыбацкий порт"));
+                break;
         }
-        if ((!modal || step == ShoreStep.Wake) && HasStartingWarehouse)
+        if ((!modal || step == ShoreStep.Wake) && HasStartingWarehouse && CanOpenConstruction)
             panel.ConstructionButton(OpenCatalog);
-        if (Shore.singleTribeLayout && Shore.step == ShoreStep.Village && progress.repairAccepted)
-            panel.Action("Журнал поручения", ShowRepairJournal);
-        if (!modal && Shore.keeperBriefed && plannedBuilding == Building.None)
+        if (!modal && !hasPlannedBuilding && Shore.singleTribeLayout && !TeachingShore && progress.dockRepaired)
         {
-            if (hideCrewObjective) panel.Command("Открытые места", () => ShowDiscoveryJournal(ShowShore),145);
-            else panel.Action("Открытые места", () => ShowDiscoveryJournal(ShowShore));
+            panel.Command(Shore.yardStage == ShipStageCount ? "К кораблю" : "Постройка судна",
+                Shore.yardStage == ShipStageCount ? FocusCampaignShip : ShowCampaignShipyard, 168, "Ship");
+            if (voyage.CampaignMapTargetCell >= 0) panel.Action("Карта мира", OpenCampaignMap);
         }
         if (plannedBuilding != Building.None)
             panel.Action("Отменить размещение", () => { plannedBuilding = Building.None; ShowShore(); });
-        if (step >= ShoreStep.Crew)
+        if (CanOpenCrew)
             panel.CrewHud(FreeWorkers,Residents,() => WorkerPanel());
 
 
         if (!modal && Shore.keeperBriefed)
         {
-            panel.MeterCommand("След", progress.trace, new Color32(142,88,177,255), ShowFutureBay,true,TraceLimit);
-            if (Shore.singleTribeLayout && step >= ShoreStep.Crew)
-                panel.MeterCommand("Довольство", Shore.happiness, Shore.happiness < Balance.WorkHappinessThreshold ? new Color(.96f,.57f,.33f) : new Color(.50f,.84f,.64f), ShowWelfare);
+            ShowCampaignMeters();
             ShowShoreClock();
 
         }
@@ -400,7 +420,7 @@ public sealed partial class StoryOpening
             });
         if (!Shore.singleTribeLayout && step == ShoreStep.Settled && plannedBuilding == Building.None) panel.Command("Соседи", NeighborsMenu,95);
         if (!Shore.singleTribeLayout && step == ShoreStep.Settled && plannedBuilding == Building.None) panel.HideIslandCard();
-        if (hideCrewObjective) panel.HideIslandCard();
+
         shoreMessage = message;
     }
 
@@ -415,8 +435,9 @@ public sealed partial class StoryOpening
         var branch = Dialogues.Get(id);
         var line = branch.lines[index];
         panel.StoryDialogue(line.title, line.text);
+        panel.AllowDialogueSkip(() => { if (id == "keeper.intro") FinishKeeperDialogue(); else complete(); });
         bool last = index == branch.lines.Length - 1;
-        panel.Action(branch.Answer(last && id == "keeper.directions" ? "finish" : "next"), () =>
+        panel.Action(branch.Answer(last && (id is "keeper.directions" or "keeper.departure") ? "finish" : "next"), () =>
         {
             if (last) complete();
             else ShowKeeperDialogue(id,index + 1,complete);
@@ -480,6 +501,7 @@ public sealed partial class StoryOpening
             else if (id == "elder.intro") VisitElderNode(complete);
             else complete();
         });
+        panel.AllowDialogueSkip(() => complete());
         ElderBackButton();
     }
 
@@ -534,27 +556,37 @@ public sealed partial class StoryOpening
 
     float Sunset => Campaign.SunsetAfterDawnHours * CampaignHourSeconds;
 
-    void ShowWelfare()
+    int MealsNeeded => Residents == 0 ? 0 : Residents +
+        (Shore.singleTribeLayout ? (progress.day - 1) / Balance.MealIncreaseEveryDays * Balance.MealIncreaseBy : 0);
+
+    void ShowCampaignMeters()
+    {
+        panel.TraceCommand(progress.trace, TraceLimit, ShowFutureBay);
+        if (Shore.singleTribeLayout && Shore.step >= ShoreStep.Crew)
+            panel.Command("Поселение", ShowSettlement, 156);
+    }
+
+    void ShowSettlement()
     {
         modal = true;
         worldClick.Cancel();
-
-        int missingBeds = Mathf.Max(0, Residents - Beds);
-        string effects = Shore.happiness < Balance.DepartureHappinessThreshold ? "На рассвете жители могут уйти"
-            : Shore.happiness < Balance.WorkHappinessThreshold ? "Скорость и выработка снижены" : "Обычная выработка";
-        panel.Show("Довольство племени",effects,true);
-        panel.StatusBar("Довольство",Shore.happiness,100,Shore.happiness < Balance.WorkHappinessThreshold ? new Color(.96f,.57f,.33f) : new Color(.50f,.84f,.64f));
-        panel.StatusRow("Кровати",missingBeds > 0 ? $"Не хватает {missingBeds}" : $"{Residents} занято из {Beds}","House");
-        panel.StatusRow("Еда на ужин",$"{progress.food} / {Residents} нужно","Fish");
-        panel.StatusRow("Сон","Отдых ночью");
-        if (Shore.missedMeals > 0) panel.StatusRow("Пропустили ужин",Shore.missedMeals.ToString());
+        panel.Show("Поселение",
+            "Доверие растёт от помощи старейшине и падает, если жители уходят. Довольство зависит от ужина, кроватей и сна.", true);
+        panel.StatusBar("Доверие", progress.trust, 100, new Color(.36f,.61f,.46f));
+        panel.StatusBar("Довольство", Shore.happiness, 100, new Color(.86f,.57f,.26f));
+        panel.StatusRow("Кровати", $"{Residents} / {Beds}", "House");
+        panel.StatusRow("Рыба на ужин", $"{progress.food} / {MealsNeeded}", "Fish");
+        panel.StatusRow("Расход на ужин", $"+{Balance.MealIncreaseBy} каждые {Balance.MealIncreaseEveryDays} дня");
+        panel.StatusRow($"Довольство 1–{Balance.WorkHappinessThreshold}", "Рабочие добывают вдвое меньше");
+        panel.StatusRow("Довольство 0", "Рабочие уходят");
         if (!string.IsNullOrEmpty(Shore.nightReport))
-            panel.Action("Отчёт за ночь", () =>
+            panel.Action("Последняя ночь", () =>
             {
-                panel.Show("Последняя ночь",Shore.nightReport,true);
-                panel.Action("Назад",ShowWelfare);
+                panel.Show("Последняя ночь", Shore.nightReport, true);
+                panel.Action("Назад", ShowSettlement);
             });
-        if (Shore.departed > 0) panel.Action("Условия возвращения", ShowReturnQuest);
+        if (Shore.departed > 0)
+            panel.StatusRow("Ушли из поселения", Shore.departed.ToString());
         panel.Action("На остров", ShowShore);
     }
 
@@ -569,9 +601,10 @@ public sealed partial class StoryOpening
     {
         int population = Residents;
         int missingBeds = Mathf.Max(0, population - Beds);
-        int served = Mathf.Min(progress.food, population);
-        progress.food -= served;
-        Shore.missedMeals = population - served;
+        int meals = MealsNeeded;
+        int served = Mathf.Min(progress.food, meals);
+        TrySpendStock(Cargo.Fish, served, village);
+        Shore.missedMeals = meals - served;
         int sleepPenalty = Mathf.CeilToInt(Shore.lostSleep / CampaignHourSeconds);
         int change = missingBeds + Shore.missedMeals + sleepPenalty == 0 ? Balance.RestedHappinessGain
             : -(missingBeds * Balance.MissingBedPenalty + Shore.missedMeals * Balance.MissedMealPenalty + sleepPenalty);
@@ -580,20 +613,37 @@ public sealed partial class StoryOpening
         Shore.nightReport = $"На рассвете: съели {served} рыбы, довольство {change:+0;-0;0}.";
         Shore.lostSleep = 0;
         Shore.nightShift = false;
-        if (Shore.happiness < Balance.DepartureHappinessThreshold && population > 0)
+        if ((Shore.singleTribeLayout ? Shore.happiness == 0 : Shore.happiness < Balance.DepartureHappinessThreshold) && population > 0)
         {
-            Shore.departed++;
-            progress.trust = Mathf.Max(0, progress.trust - Balance.DepartureTrustPenalty);
-            if (AssignedWorkers(Shore) > Residents)
+            int leaving = Shore.singleTribeLayout ? population : 1;
+            Shore.departed += leaving;
+            int trustLost = Mathf.Min(progress.trust, Balance.DepartureTrustPenalty * leaving);
+            progress.trust -= trustLost;
+            while (AssignedWorkers(Shore) > Residents)
             {
-                if (Shore.quarryWorkers > 0) Shore.quarryWorkers--;
+                if (Shore.quarryWorkers > 0)
+                {
+                    if (Shore.singleTribeLayout) AdjustSiteCrew(WorkerRole.Quarry, WorksiteFor(WorkerRole.Quarry, -1, -1), -1);
+                    else Shore.quarryWorkers--;
+                }
                 else if (Shore.resinWorkers > 0) Shore.resinWorkers--;
-                else if (Shore.flaxWorkers > 0) Shore.flaxWorkers--;
-                else if (Shore.sawyers > 0) Shore.sawyers--;
-                else if (Shore.loggers > 0) Shore.loggers--;
+                else if (Shore.flaxWorkers > 0)
+                {
+                    if (Shore.singleTribeLayout) AdjustSiteCrew(WorkerRole.Flax, WorksiteFor(WorkerRole.Flax, -1, -1), -1);
+                    else Shore.flaxWorkers--;
+                }
+                else if (Shore.sawyers > 0)
+                {
+                    if (Shore.singleTribeLayout) AdjustSiteCrew(WorkerRole.Sawing, WorksiteFor(WorkerRole.Sawing, -1, -1), -1);
+                    else Shore.sawyers--;
+                }
+                else if (Shore.loggers > 0)
+                {
+                    if (!Shore.singleTribeLayout || !ChangeLoggingCrew(LoggingCampFor(-1), -1)) Shore.loggers--;
+                }
                 else Shore.anglers--;
             }
-            Shore.nightReport += $" Один житель ушёл. Доверие старейшины −{Balance.DepartureTrustPenalty}.";
+            Shore.nightReport += $" Ушли рабочие: {leaving}. Доверие старейшины −{trustLost}.";
         }
 
     }
@@ -604,12 +654,12 @@ public sealed partial class StoryOpening
 
     bool AdmitWaitingRecruits()
     {
+        if (Shore.singleTribeLayout && Shore.happiness == 0) return false;
         int places = Mathf.Min(Beds, progress.food, FirstIslandWorkerLimit) - Residents;
         int arrivals = Mathf.Min(Shore.waitingRecruits, places);
         if (arrivals <= 0) return false;
         Shore.waitingRecruits -= arrivals;
         Shore.questRecruits += arrivals;
-        PositionCrew();
         SiteNotice(village, $"+{arrivals} житель", "House");
         return true;
     }
@@ -683,15 +733,6 @@ public sealed partial class StoryOpening
         panel.StatusRow("Доверие",$"{progress.trust} ({progress.trust - summary.initialTrust:+#;-#;0})");
         panel.StatusRow("След",$"{progress.trace} ({progress.trace - summary.initialTrace:+#;-#;0})");
 
-        panel.StockGrid();
-        foreach (Cargo cargo in Enum.GetValues(typeof(Cargo)))
-        {
-            int i = (int)cargo;
-            int gathered = summary.gathered[i];
-            int incoming = Shore.morningCargo[i];
-            if (gathered + incoming > 0)
-                panel.StockTile(cargo.ToString(),gathered + incoming,incoming > 0 ? $"{incoming} утром" : null,false);
-        }
         panel.Action("Новый день",StartNextDay);
     }
 
@@ -702,6 +743,9 @@ public sealed partial class StoryOpening
         try
         {
             ProcessDawn();
+            if (Shore.singleTribeLayout && Shore.step == ShoreStep.Angler && Shore.anglers > 0 &&
+                progress.TryAdvanceShore(ShoreStep.House) && Shore.constructionBriefing != ConstructionBriefing.Complete)
+                Shore.constructionBriefing = ConstructionBriefing.InDialogue;
             if (Shore.waitingRecruits > 0) AdmitWaitingRecruits();
         }
         finally { resolvingHours = false; }
@@ -744,36 +788,81 @@ public sealed partial class StoryOpening
         if (panel.IsMapWorkInProgress) SpendHours(hours,work);
     }
 
-    bool ShoreTutorialActive => Shore.singleTribeLayout && Shore.step <= ShoreStep.Talk && !progress.repairAccepted;
+    bool CanEndShoreDay => !TeachingShore || Shore.step == ShoreStep.House ||
+        Shore.step == ShoreStep.Angler && Shore.anglers > 0 ||
+        Shore.step is ShoreStep.Village or ShoreStep.Crew &&
+            HoursLeft < Mathf.Max(ExplorationHours, Campaign.RepairWoodHours);
+
+    bool CanUseTutorialCell(int cell)
+    {
+        if (!TeachingShore) return true;
+        if (plannedBuilding == Building.House) return IsExplored(cell);
+        if (cell == tutorialScoutCell && cell >= 0) return true;
+        return Shore.step switch
+        {
+            ShoreStep.Village when RepairQuestActive => cell == RepairObjective() || cell == village,
+            ShoreStep.Village => cell == village,
+            ShoreStep.Crew => cell == grove,
+            ShoreStep.Port or ShoreStep.Angler => cell == PortCell,
+            ShoreStep.House => progress.wood < HouseCost && distance.ContainsKey(cell) && AvailableForest(cell),
+            _ => false
+        };
+    }
+
+    float ShiftPhase => Mathf.Clamp01((float)Shore.usedHours / DailyHours);
+    string ShiftLightName => ShiftPhase >= 5f / 6f ? "Ночь" : ShiftPhase >= .58f ? "Закат"
+        : ShiftPhase < .15f ? "Рассвет" : "День";
+
+    void UpdateShiftLighting(float blend)
+    {
+        if (Shore?.singleTribeLayout != true) return;
+        float dawn = 1f - Mathf.InverseLerp(0f, .22f, ShiftPhase);
+        float dusk = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.58f, 5f / 6f, ShiftPhase));
+        Color target = dusk > 0f
+            ? Color.Lerp(new Color(.32f,.13f,.09f,0f), new Color(.025f,.045f,.11f,.63f), dusk)
+            : new Color(.21f,.105f,.07f, .22f * dawn);
+        panel.TintWorld(target, blend);
+        bool fireVisible = villageFireVisual != null && villageFireVisual.gameObject.activeInHierarchy;
+        float fireStrength = fireVisible ? dusk * campfireBrightness : 0f;
+        if (campfireLight != null) campfireLight.intensity = 2.45f * fireStrength;
+        if (fireVisible)
+        {
+            var firePos = world.CellPosition(villageFire);
+            Shader.SetGlobalVector("_VillageFireGlow", new Vector4(firePos.x, firePos.z, 3.6f * world.HexSize, fireStrength));
+        }
+        else Shader.SetGlobalVector("_VillageFireGlow", Vector4.zero);
+    }
 
     void ShowShoreClock()
     {
         string dawnCaption = progress.day == CampaignDays ? "Последний день" : "До рассвета";
-        panel.ShoreDayHud(progress.day,HoursLeft,CampaignDays,DailyHours,dawnCaption,ConfirmEndDay,!ShoreTutorialActive);
+        panel.ShoreDayHud(progress.day,HoursLeft,CampaignDays,DailyHours,dawnCaption,ConfirmEndDay,CanEndShoreDay,ShiftLightName);
     }
 
     void ConfirmEndDay()
     {
-        if (ShoreTutorialActive) return;
+        if (!CanEndShoreDay) return;
         modal = true;
         worldClick.Cancel();
         bool last = progress.day == CampaignDays;
         panel.Show($"День {progress.day} из {CampaignDays}",last ? "Последний день. На рассвете упадёт метеорит." : "Рабочие закончат смену. Поставка — утром.",true);
         panel.StatusBar("Осталось часов",HoursLeft,DailyHours,new Color(.94f,.77f,.46f));
-        panel.StatusRow("Метеорит",$"После {CampaignDays}-го дня");
-        if (Residents > 0) panel.StatusRow("На работе",$"{AssignedWorkers(Shore)} из {Residents}","House");
-        if (Shore.morningCargo != null && Array.Exists(Shore.morningCargo,n => n > 0))
-            panel.Action("Поставка к утру", () =>
+        if (last) panel.StatusRow("Метеорит", "На рассвете");
+        if (Residents > 0) panel.StatusRow("На работе",$"{AssignedWorkers(Shore)} из {Residents}");
+        if (!last && Shore.singleTribeLayout)
+        {
+            var forecast = DawnForecast();
+            panel.StatusRow("Поставка к утру", "В наличии + поступит = итог до ужина");
+            panel.StockGrid();
+            foreach (Cargo cargo in Enum.GetValues(typeof(Cargo)))
             {
-                panel.Show("Поставка к утру","Уже добыто за эту смену",true);
-                panel.StockGrid();
-                foreach (Cargo cargo in Enum.GetValues(typeof(Cargo)))
-                {
-                    int amount = Shore.morningCargo[(int)cargo];
-                    if (amount > 0) panel.StockTile(cargo.ToString(),amount,null,amount >= StockLimit);
-                }
-                panel.Action("Назад",ConfirmEndDay);
-            });
+                int current = StockBalance(cargo);
+                int added = forecast[(int)cargo];
+                if (current == 0 && added == 0) continue;
+                int total = current + added;
+                panel.StockTile(cargo.ToString(), total, $"{current} + {added} = {total}", total >= StockLimit);
+            }
+        }
         HourAction(last ? "Завершить последний день" : "До рассвета",HoursLeft,null);
         panel.Action("Назад", ShowShore);
     }
@@ -791,7 +880,8 @@ public sealed partial class StoryOpening
             if (hadResidents && progress.trace < TraceLimit)
             {
                 float elapsed = hours * CampaignHourSeconds;
-                AdvanceWork(elapsed * (Shore.happiness < Balance.WorkHappinessThreshold ? Balance.LowHappinessWorkMultiplier : 1f));
+                AdvanceWork(elapsed);
+                if (Shore.singleTribeLayout) AdvanceDeliveries(elapsed);
             }
             if (HoursLeft == 0 && progress.trace < TraceLimit && !Shore.singleTribeLayout)
                 ProcessDawn();
@@ -808,22 +898,29 @@ public sealed partial class StoryOpening
     {
         if (Shore.step >= ShoreStep.Crew)
         {
-
-            bool deliveredCargo = TickShipments(100000f);
-            int logs = 0, fish = 0;
-            for (int i = 0; i < Shore.morningCargo.Length; i++)
+            int queuedLogs = Shore.morningCargo[(int)Cargo.Logs], queuedFish = Shore.morningCargo[(int)Cargo.Fish];
+            if (Shore.singleTribeLayout)
             {
-                int delivered = Unload((Cargo)i, Shore.morningCargo[i]);
-                Shore.morningCargo[i] -= delivered;
-                deliveredCargo |= delivered > 0;
-                if ((Cargo)i == Cargo.Logs) logs = delivered;
-                if ((Cargo)i == Cargo.Fish) fish = delivered;
+                GrowAndHarvestFlax();
+                HarvestQuarries();
             }
+            bool deliveredCargo = TickShipments(Shore.singleTribeLayout ? CampaignHourSeconds : 100000f,
+                completeStoneAtDawn: Shore.singleTribeLayout);
+            if (!Shore.singleTribeLayout)
+                for (int i = 0; i < Shore.morningCargo.Length; i++)
+                {
+                    int delivered = Unload((Cargo)i, Shore.morningCargo[i]);
+                    Shore.morningCargo[i] -= delivered;
+                    deliveredCargo |= delivered > 0;
+                }
+            int logs = queuedLogs - Shore.morningCargo[(int)Cargo.Logs];
+            int fish = queuedFish - Shore.morningCargo[(int)Cargo.Fish];
             if (deliveredCargo) AudioManager.ResourceGain();
             ResolveDawn();
             Shore.nightReport = $"Поставка на рассвете: {logs} брёвен, {fish} рыбы. " + Shore.nightReport;
         }
         Shore.usedHours = 0;
+        Shore.fishCaughtToday = 0;
         progress.day++;
         GrowPlantedForest();
         if (Shore.step >= ShoreStep.Crew && progress.day <= CampaignDays) RefreshDailyOrder();
@@ -842,8 +939,8 @@ public sealed partial class StoryOpening
         bool forest = land && (first || AvailableForest(cell));
         bool resin = IsResinSite(cell);
         bool port = cell == PortCell;
-        if (land && (IsWarehouse(cell) || cell == village || cell == platform || cell == tribalShipyard ||
-            Shore.hasMill && Shore.millCell == cell || HasQuarryField(cell) || Shore.flaxSite == cell + 1 || Shore.saplingSite == cell + 1 ||
+        if (land && (ExtraBuildingAt(Shore, cell) != Building.None || IsWarehouse(cell) || cell == village || cell == platform || cell == tribalShipyard ||
+            Shore.hasMill && Shore.millCell == cell || cell == LoggingCampCell || cell == CraftWorkshopCell || HasQuarryField(cell) || Shore.flaxSite == cell + 1 || Shore.saplingSite == cell + 1 ||
             Shore.houses.Contains(cell) || HasFirstShoreHouse && cell == FirstHouseCell || plankCells.Contains(cell)))
             return false;
 
@@ -852,7 +949,8 @@ public sealed partial class StoryOpening
             (clearing || TerrainAt(cell) == HexTileType.Sand || TerrainAt(cell) == HexTileType.Grass);
         bool buildable = land && (CanPlaceBuilding(Building.House, cell) ||
             Shore.step == ShoreStep.Port && CanPlaceBuilding(Building.Port, cell));
-        if (!forest && !resin && !fishing && !buildable) return false;
+        bool canReplant = buildable && CanOpenConstruction && Shore.step == ShoreStep.Settled && clearing && Shore.saplingSite == 0;
+        if (!forest && !resin && !fishing && !canReplant) return false;
 
         string name = forest ? "Лес" : resin ? "Смоляная поляна" :
             port ? (Shore.step >= ShoreStep.Angler ? "Рыбацкий порт" : "Ловля с берега") :
@@ -866,35 +964,43 @@ public sealed partial class StoryOpening
             panel.MapCaption($"Смола · {ResinRemaining(cell)}/{ResinPerSite}");
         if (forest)
         {
-            float alreadyCut = first ? Shore.work : Shore.woodQueue.Count > 0 && Shore.woodQueue[0] == cell ? Shore.cuttingSeconds : 0;
-            int logs = Mathf.Max(1, LogsPerPlot - Mathf.FloorToInt(alreadyCut / CampaignHourSeconds));
-            if (StockLimit - progress.wood >= logs)
-                HourAction("Рубить", Mathf.Max(1, Mathf.CeilToInt(logs / Balance.ManualLogsPerHour)), () =>
-                {
-                    if (!first && Shore.woodQueue.Count > 0 && Shore.woodQueue[0] == cell) Shore.cuttingSeconds = 0;
-                    Shore.woodQueue.Remove(cell);
-                    Unload(Cargo.Logs, logs);
-                    AudioManager.WoodChop();
-                    if (first)
-                    {
-                        ClearFirstForest();
-                        Shore.work = LoggingWork;
-                        AdvanceShore(ShoreStep.Port);
-                    }
-                    else
-                    {
-                        Shore.fields.Add(cell);
-                        world.GetComponent<HexNatureLayer>()?.ClearForBuilding(cell);
-                    }
-                },"Logs",logs);
-            if (first || Shore.step > ShoreStep.Crew) MapCrew(cell,WorkerRole.Logging,"Лесозаготовка");
-        }
-        int catchYield = Balance.ManualCatchYield;
-        if (fishing && StockLimit - progress.food >= catchYield)
-            HourAction("Ловить", Balance.ManualCatchHours, () =>
+            int remaining = ManualWoodRemaining(cell, first);
+            if (remaining == 0 && first)
             {
-                if (Unload(Cargo.Fish, catchYield) > 0) AudioManager.ManualFishingCaught();
-            },"Fish",catchYield);
+                Shore.manualWood?.RemoveAll(site => site.cell == cell);
+                ClearFirstForest();
+                Shore.work = LoggingWork;
+                AdvanceShore(ShoreStep.Port);
+                return true;
+            }
+            if (remaining == 0)
+            {
+                FinishForestPlot(cell);
+                Save();
+                ShowShore();
+                return true;
+            }
+            int storage = StockLimit - progress.wood;
+            int logs = Mathf.Min(remaining, storage, Mathf.FloorToInt(HoursLeft * Balance.ManualLogsPerHour));
+            panel.MapCaption(storage <= 0 ? "Склад полон · освободите место для брёвен" :
+                logs <= 0 ? "Сегодня на рубку не хватает часов" : $"Лес · осталось брёвен: {remaining}");
+            if (logs > 0)
+                HourAction("Рубить", Mathf.Max(1, Mathf.CeilToInt(logs / Balance.ManualLogsPerHour)),
+                    () => HarvestWoodByHand(cell, first, logs), "Logs", logs);
+        }
+        if (fishing)
+        {
+            int catchYield = Mathf.Min(Balance.ManualCatchYield, FishRemainingToday, StockLimit - progress.food);
+            if (catchYield > 0)
+                HourAction("Ловить", Balance.ManualCatchHours, () =>
+                {
+                    int landed = Unload(Cargo.Fish, Mathf.Min(catchYield, FishRemainingToday));
+                    if (landed == 0) return;
+                    Shore.fishCaughtToday += landed;
+                    AudioManager.ManualFishingCaught();
+                }, "Fish", catchYield);
+            else if (!forest) panel.MapCaption(FishRemainingToday == 0 ? "Дневной улов исчерпан" : "Рыба · склад полон");
+        }
         if (resin)
         {
             int amount = Mathf.Min(Balance.ManualResinLimit,ResinRemaining(cell),StockLimit - Shore.resin);
@@ -908,12 +1014,8 @@ public sealed partial class StoryOpening
         }
         if (fishing && FisheryWorksCell < 0 && (port || Shore.step < ShoreStep.Angler))
             MapCrew(cell,WorkerRole.Fishing,"Рыбаки");
-        if (buildable)
-        {
-            if (Shore.step == ShoreStep.Settled && clearing && Shore.saplingSite == 0)
-                panel.Action("Восстановить лес", () => OpenProductionSite(cell));
-            panel.Action("Строительство", OpenCatalog);
-        }
+        if (canReplant)
+            panel.Action("Восстановить лес", () => OpenProductionSite(cell));
         panel.MapClose(ShowShore);
         return true;
     }
@@ -970,8 +1072,8 @@ public sealed partial class StoryOpening
     int RepairObjective() => RepairSuppliesReady ? tribalShipyard : repairForest;
 
     string RepairProgressText() => RepairSuppliesReady
-        ? $"Дерево · {RepairLogs}/{RepairLogs}. Передайте брёвна на верфи."
-        : $"Заготовьте {RepairLogs} бревна на отмеченном участке леса.";
+        ? $"Дерево · {RepairLogs}/{RepairLogs}. Щёлкните по отмеченному причалу и передайте материалы."
+        : $"Щёлкните по отмеченному лесу и выберите «Заготовить». Для ремонта нужно брёвен: {RepairLogs}.";
 
     void ShowRepairJournal()
     {
@@ -1001,7 +1103,7 @@ public sealed partial class StoryOpening
             worldClick.Cancel();
             modal = false;
             inPersonalMenu = true;
-            panel.MapActions(view,world.CellPosition(cell),"Повреждённая верфь");
+            panel.MapActions(view,world.CellPosition(cell),"Повреждённый причал");
             if (RepairSuppliesReady) HourAction("Передать материалы", Campaign.RepairDeliveryHours, FinishShipyardRepair);
             panel.MapClose(ShowShore);
             return;
@@ -1016,7 +1118,7 @@ public sealed partial class StoryOpening
         int hours = Mathf.CeilToInt(left / CampaignHourSeconds);
         modal = false;
         inPersonalMenu = true;
-        panel.MapActions(view,world.CellPosition(cell),"Лес для верфи");
+        panel.MapActions(view,world.CellPosition(cell),"Лес для ремонта причала");
         HourAction("Заготовить", hours, () =>
         {
             Shore.repairWoodSeconds = RepairWoodTime;
@@ -1034,7 +1136,7 @@ public sealed partial class StoryOpening
         if (Shore.step != ShoreStep.Village || !progress.repairAccepted ||
             progress.dockRepaired || !RepairSuppliesReady) return;
         progress.dockRepaired = progress.yardOpen = true;
-        RecordDayEvent("Поручение старейшины выполнено. Верфь восстановлена.");
+        RecordDayEvent("Поручение старейшины выполнено. Причал восстановлен.");
         progress.trust = Mathf.Min(100, progress.trust + Campaign.RepairTrust);
         Shore.step = ShoreStep.Crew;
         Shore.elderThanksPending = true;
@@ -1052,6 +1154,12 @@ public sealed partial class StoryOpening
 
     void FinishElderDialogue()
     {
+        repairBriefingQuestions = 0;
+        ShowRepairBriefing("main", 0);
+    }
+
+    void ShowElderRepairReward()
+    {
         Shore.elderThanksPending = false;
         if (Shore.constructionBriefing == ConstructionBriefing.None)
             Shore.constructionBriefing = ConstructionBriefing.WaitingForCrew;
@@ -1059,16 +1167,66 @@ public sealed partial class StoryOpening
         modal = true;
         panel.Show(Dialogues.Get("elder.afterRepair").Answer("1"),
             StoryDialogueData.Fill(ElderRepairReward, ("trust", progress.trust), ("repairTrust", Campaign.RepairTrust)), true);
-        panel.Action(Dialogues.Get("elder.afterRepair").Answer("3"), () => WorkerPanel());
+        panel.ElderPortrait();
         panel.Action(Dialogues.Get("elder.afterRepair").Answer("4"), ShowShore);
     }
 
+    int repairBriefingQuestions;
 
-    const string KeeperConstructionText = "[ТЕКСТ ХРАНИТЕЛЯ — БУДЕТ ВСТАВЛЕН]";
+    void ShowRepairBriefing(string part, int index)
+    {
+        modal = true;
+        worldClick.Cancel();
+        var branch = Dialogues.Get("keeper.repair." + part);
+        var line = branch.lines[index];
+        panel.StoryDialogue(line.title, line.text);
+        if (part == "main" && index >= 8 && index <= 13)
+            panel.StatusRow("След", $"{progress.trace}/{TraceLimit}");
+        else if (part == "main" && index >= 14)
+        {
+            panel.StatusRow("Свободно", FreeWorkers.ToString());
+            panel.StatusRow("Довольство", $"{Shore.happiness}/100");
+        }
+
+        void Next()
+        {
+            if (index + 1 < branch.lines.Length) ShowRepairBriefing(part, index + 1);
+            else if (part == "finish") FinishRepairBriefing();
+            else ShowRepairBriefingChoices();
+        }
+        panel.Action(part == "finish" && index == branch.lines.Length - 1 ? "На остров" : "Далее", Next);
+        panel.AllowDialogueSkip(FinishRepairBriefing);
+    }
+
+    void ShowRepairBriefingChoices()
+    {
+        panel.StoryDialogue("Хранитель", "Что ещё хочешь узнать?");
+        AddQuestion("crew", 1);
+        AddQuestion("ship", 2);
+        panel.Action("Завершить разговор", () => ShowRepairBriefing("finish", 0));
+        panel.AllowDialogueSkip(FinishRepairBriefing);
+
+        void AddQuestion(string part, int flag)
+        {
+            if ((repairBriefingQuestions & flag) != 0) return;
+            panel.Action(Dialogues.Get("keeper.repair." + part).title, () =>
+            {
+                repairBriefingQuestions |= flag;
+                ShowRepairBriefing(part, 0);
+            });
+        }
+    }
+
+    void FinishRepairBriefing()
+    {
+        if (Shore.elderThanksPending) ShowElderRepairReward();
+    }
+
+    const string KeeperConstructionText = "Улов принесли на склад. Часы уходят на разведку, добычу и стройку, а рабочие трудятся, пока ты занят. Теперь выбери дом в меню строительства и поставь его на свободной клетке.";
 
     void CloseWorkerPanel()
     {
-        if (Shore.constructionBriefing == ConstructionBriefing.WaitingForCrew)
+        if (!TeachingShore && Shore.constructionBriefing == ConstructionBriefing.WaitingForCrew)
         {
             Shore.constructionBriefing = ConstructionBriefing.InDialogue;
             Save();
@@ -1076,7 +1234,7 @@ public sealed partial class StoryOpening
         ShowShore();
     }
 
-    void ShowKeeperConstructionBriefing()
+    void ShowKeeperConstructionBriefing(bool openCatalog = false)
     {
         modal = true;
         worldClick.Cancel();
@@ -1087,12 +1245,12 @@ public sealed partial class StoryOpening
             if (Shore.constructionBriefing != ConstructionBriefing.InDialogue) return;
             Shore.constructionBriefing = ConstructionBriefing.Complete;
             Save();
-            ShowShore();
+            if (openCatalog) OpenCatalog();
+            else ShowShore();
         });
     }
 
-    enum Building { None, Port, House, Mill, Planks, Warehouse, Flax, Quarry, FisheryWorks }
-    int selectedQuarryCliff = -1;
+    enum Building { None, Port, House, Mill, Planks, Warehouse, Flax, Quarry, FisheryWorks, LoggingCamp, CraftWorkshop }
     Building plannedBuilding;
     bool catalogOpen;
 
@@ -1112,10 +1270,10 @@ public sealed partial class StoryOpening
                 panel.Chain("Лесная клетка", "Рубка", $"{LogsPerPlot} брёвен + поле");
                 panel.Chain($"{Balance.PortLogs} брёвен", "Порт + рыбак", $"{DailyHours * CatchYield} рыбы за день на рыбака");
                 panel.Chain($"{HouseCost} бревна", "Дом", $"{Balance.BedsPerHouse} места");
-                panel.Chain($"{MillInput} бревна", "Лесопилка + пильщик", DailyOutput(WorkerRole.Sawing));
+                panel.Chain($"{MillInput} бревна", Shore.singleTribeLayout ? "Пильня + пильщик" : "Лесопилка + пильщик", DailyOutput(WorkerRole.Sawing));
                 break;
             case 1:
-                panel.Show("Схема ресурсов · Первый корабль", $"Льняной двор уже выращивает лён и делает канаты или парусину. Для корабля верфи нужны {Campaign.YardHullBoards} доски, {Campaign.YardRiggingRope} канатов, {Campaign.YardSailcloth} рулона парусины и {Campaign.YardSealResin} порции смолы. В дорогу нужно {Campaign.YardProvisionsFish} рыбы.", true);
+                panel.Show("Схема ресурсов · Первый корабль", $"Льняной двор даёт лён, из которого в мастерской делают канаты и парусину. Для корабля верфи нужны {Campaign.YardHullBoards} доски, {Campaign.YardRiggingRope} канатов, {Campaign.YardSailcloth} рулона парусины и {Campaign.YardSealResin} порции смолы. В дорогу нужно {Campaign.YardProvisionsFish} рыбы.", true);
                 panel.Chain("Брёвна", "Доски", "Корпус");
                 panel.Chain("Поле", "Лён", "Канаты и парусина");
                 panel.Chain("Живая роща", "Смола", "Герметизация корпуса");
@@ -1144,36 +1302,52 @@ public sealed partial class StoryOpening
 
     void OpenCatalog()
     {
+        if (!CanOpenConstruction) return;
+        if (!AdvancedConstruction && Shore.constructionBriefing is ConstructionBriefing.WaitingForCrew or ConstructionBriefing.InDialogue)
+        {
+            Shore.constructionBriefing = ConstructionBriefing.InDialogue;
+            Save();
+            ShowKeeperConstructionBriefing(openCatalog: true);
+            return;
+        }
         plannedBuilding = Building.None;
         RemovePreview();
         PreviewWarehouseRoute(-1);
         catalogOpen = true;
         modal = true;
         worldClick.Cancel();
-        panel.Show("Строительство", "Выберите постройку, затем нажмите на клетку острова.", true);
-        panel.DockCatalog(ShowShore,Shore.singleTribeLayout ? "Племенная верфь" : "Верфь при порте",
-            Shore.step == ShoreStep.Settled ? (UnityEngine.Events.UnityAction)ShipyardMenu : null);
-        BuildingOption(Building.Port, "Рыбацкий порт");
-        if (Shore.singleTribeLayout) BuildingOption(Building.FisheryWorks,FisheryWorksName);
+        string help = "Выберите постройку, затем нажмите на клетку острова.";
+        if (Shore.singleTribeLayout && !TeachingShore && !Shore.hasMill && Shore.blocks < BuildingStoneCost(Building.Mill))
+            help += "\nДля пильни нужен камень. Каменоломня стоит брёвна и строится рядом с открытой скалой.";
+        panel.Show("Строительство", help, true);
+        panel.DockCatalog(ShowShore);
         BuildingOption(Building.House, "Дом");
-        BuildingOption(Building.Mill, "Лесопилка");
+        if (TeachingShore) return;
+        if (!Shore.singleTribeLayout) BuildingOption(Building.Port, "Рыбацкий порт");
+        else
+        {
+            BuildingOption(Building.FisheryWorks, "Промысел");
+            BuildingOption(Building.Quarry, "Каменоломня");
+        }
+        if (Shore.singleTribeLayout) BuildingOption(Building.LoggingCamp, "Лесопилка");
+        BuildingOption(Building.Mill, Shore.singleTribeLayout ? "Пильня" : "Лесопилка");
         BuildingOption(Building.Warehouse, $"Склад (+{WarehouseCapacity})");
         BuildingOption(Building.Flax, "Льняной двор");
-        BuildingOption(Building.Planks, "Дощатый настил");
+        if (Shore.singleTribeLayout) BuildingOption(Building.CraftWorkshop, "Мастерская");
     }
 
     (int cost, bool boards, bool unlocked) BuildingOffer(Building building) => building switch
     {
-        Building.Port => (Balance.PortLogs, false, !HasShorePort && (Shore.step == ShoreStep.Port || BriefedOnBuilding)),
-        Building.FisheryWorks => (Balance.FisheryWorksLogs, false, Shore.singleTribeLayout &&
-            FisheryWorksCell < 0 && (BriefedOnBuilding || Shore.constructionBriefing == ConstructionBriefing.None &&
-                (int)Shore.step >= Balance.FisheryWorksStage)),
+        Building.Port => (Balance.PortLogs, false, !Shore.singleTribeLayout && !HasShorePort && (Shore.step == ShoreStep.Port || AdvancedConstruction)),
+        Building.FisheryWorks => (Balance.FisheryWorksBoards, true, Shore.singleTribeLayout && AdvancedConstruction),
         Building.House => (HouseCost, false, Shore.step == ShoreStep.House || AdvancedConstruction),
-        Building.Mill => (MillCost, false, AdvancedConstruction && !Shore.hasMill),
+        Building.Mill => (MillCost, false, AdvancedConstruction && (!Shore.hasMill || Shore.singleTribeLayout)),
+        Building.LoggingCamp => (Balance.LoggingCampBoards, true, Shore.singleTribeLayout && AdvancedConstruction),
+        Building.CraftWorkshop => (Balance.CraftWorkshopBoards, true, Shore.singleTribeLayout && AdvancedConstruction),
         Building.Warehouse => (WarehouseCost, false, AdvancedConstruction),
-        Building.Flax => (Balance.FlaxYardBoards, true, AdvancedConstruction && Shore.hasMill && Shore.flaxSite == 0),
-        Building.Planks => (Balance.PlankPathBoards, true, AdvancedConstruction),
-        Building.Quarry => (QuarryCost, false, AdvancedConstruction && !Shore.quarrySites.Contains(selectedQuarryCliff)),
+        Building.Flax => (Balance.FlaxYardBoards, true, AdvancedConstruction && (Shore.flaxSite == 0 || Shore.singleTribeLayout)),
+        Building.Planks => (Balance.PlankPathBoards, true, false),
+        Building.Quarry => (QuarryCost, false, AdvancedConstruction),
         _ => (0, false, false)
     };
 
@@ -1191,61 +1365,76 @@ public sealed partial class StoryOpening
         (progress.trace + amount >= TraceLimit ? " · Хранитель оборвёт твой путь" : "");
 
     int BuildingStock(bool boards) => StockBalance(boards ? Cargo.Boards : Cargo.Logs);
+    int BuildingStoneCost(Building building) => Shore.singleTribeLayout && building == Building.Mill ? Balance.MillStone : 0;
+
+    bool CanAffordBuilding(Building building, int cost, bool boards)
+        => BuildingStock(boards) >= cost && StockBalance(Cargo.Stone) >= BuildingStoneCost(building);
 
     void BuildingOption(Building building, string name)
     {
         var (cost, useBoards, unlocked) = BuildingOffer(building);
         int stock = BuildingStock(useBoards);
-        bool affordable = stock >= cost;
+        int stone = BuildingStoneCost(building);
+        bool affordable = CanAffordBuilding(building, cost, useBoards);
         bool available = unlocked && affordable;
-        string status = !unlocked ? "Закрыто" : !affordable ? $"Не хватает {cost-stock}" : "";
+        string status = !unlocked ? BuildingLockReason(building)
+            : stock < cost ? $"Не хватает {cost - stock} {(useBoards ? "дос." : "бр.")}"
+            : !affordable ? $"Не хватает {stone - StockBalance(Cargo.Stone)} кам." : "";
         int increase = BuildingTrace(building);
         bool lethal = Shore.singleTribeLayout && progress.trace + increase >= TraceLimit;
         string influence = !Shore.singleTribeLayout ? "" : lethal
             ? $"+{increase} · гибель" : $"След +{increase}";
         string details = name + "   ·   " + cost + (useBoards ? " дос." : " бр.");
         if (influence.Length > 0) details += "   ·   " + influence;
+        if (building == Building.FisheryWorks) details += "   ·   Улучшает улов рыбаков";
+        if (building == Building.CraftWorkshop) details += "   ·   Лён → канаты и парусина";
+        if (building == Building.Quarry) details += "   ·   Добывает камень из соседней скалы";
+        if (building == Building.Mill && Shore.singleTribeLayout) details += "   ·   Брёвна → доски";
         if (!available) details += "   ·   " + status;
         panel.Blueprint(name,building.ToString(),cost,useBoards,available,lethal,details,() =>
         {
             var current = BuildingOffer(building);
-            if (!catalogOpen || !current.unlocked || BuildingStock(current.boards) < current.cost)
+            if (!catalogOpen || !current.unlocked || !CanAffordBuilding(building, current.cost, current.boards))
                 return;
             plannedBuilding = building;
             ShowShore();
-        });
-
-
+        }, stone);
     }
+
+    string BuildingLockReason(Building building) => building switch
+    {
+        _ => "Сначала поговорите с Хранителем о строительстве"
+    };
 
     bool CanConfirmBuilding(Building building, int cell)
     {
         var (cost, boards, unlocked) = BuildingOffer(building);
-        return unlocked && BuildingStock(boards) >= cost && CanPlaceBuilding(building, cell);
+        return unlocked && CanAffordBuilding(building, cost, boards) && CanPlaceBuilding(building, cell);
     }
 
     bool CanPlaceBuilding(Building building, int cell)
     {
-        if (!IsExplored(cell) || cell == FisheryWorksCell) return false;
-        if (building == Building.Quarry && (!IsQuarryField(cell) ||
-            selectedQuarryCliff < 0 || !world.Neighbors(selectedQuarryCliff).Contains(cell))) return false;
+        if (!IsExplored(cell) || cell == FisheryWorksCell || ExtraBuildingAt(Shore, cell) != Building.None) return false;
+        if (building == Building.Quarry && (!IsQuarryField(cell) || QuarryCliffAt(cell) < 0)) return false;
         if (HasQuarryField(cell) || Shore.saplingSite == cell + 1 || StartingLandmark(cell) || (Shore.singleTribeLayout && cell == reservedFishingShore &&
             building != Building.Port && Shore.step < ShoreStep.Angler)) return false;
         if (!distance.ContainsKey(cell) || IsWarehouse(cell) || plankCells.Contains(cell) || NeighborCell(cell) || cell == village || cell + 1 == Shore.flaxSite || Shore.houses.Contains(cell)
             || (HasShorePort && cell == PortCell)
             || (HasFirstShoreHouse && cell == FirstHouseCell)
-            || (Shore.hasMill && cell == Shore.millCell) || Shore.woodQueue.Contains(cell)) return false;
+            || (Shore.hasMill && cell == Shore.millCell) || cell == LoggingCampCell || cell == CraftWorkshopCell || Shore.woodQueue.Contains(cell)) return false;
         var tile = world.GetTile(cell % world.Width, cell / world.Width);
         bool cleared = Shore.fields.Contains(cell) || (cell == grove && Shore.step >= ShoreStep.Port);
         if (!cleared)
         {
-            if (tile.type != HexTileType.Grass && tile.type != HexTileType.Sand) return false;
+            if (tile.type != HexTileType.Grass && tile.type != HexTileType.Sand &&
+                !(building == Building.Quarry && tile.type == HexTileType.Stone)) return false;
             if (Shore.singleTribeLayout && building == Building.Port && cell == reservedFishingShore)
                 return true;
             var nature = world.GetComponent<HexNatureLayer>();
             if (nature != null && nature.HasForest(cell)) return false;
         }
-        if (building == Building.Flax && !cleared && (Shore.singleTribeLayout || tile.type != HexTileType.Grass)) return false;
+        if (building == Building.LoggingCamp && LoggingRadiusOverlaps(cell)) return false;
+        if (building == Building.Flax && !cleared && tile.type != HexTileType.Grass) return false;
         return building is not (Building.Port or Building.FisheryWorks) || IsCoast(cell);
     }
 
@@ -1254,6 +1443,7 @@ public sealed partial class StoryOpening
         if (cell < 0)
         {
             if (preview != null) preview.SetActive(false);
+            HideLoggingRadius();
             PreviewWarehouseRoute(-1);
             shoreMarker.gameObject.SetActive(false);
             return;
@@ -1263,7 +1453,8 @@ public sealed partial class StoryOpening
             var model = CreateCampaignVisual(PlacementModel(plannedBuilding), "Размещение", cell);
             previewUsesPrefab = model != null;
             if (previewUsesPrefab) preview = model.gameObject;
-            else if (plannedBuilding != Building.Port && plannedBuilding != Building.Planks && plannedBuilding != Building.Warehouse && plannedBuilding != Building.Quarry && settlement != null)
+            else if (plannedBuilding == Building.CraftWorkshop) preview = DrawCraftWorkshop(cell, "Размещение").gameObject;
+            else if (plannedBuilding is not (Building.Port or Building.FisheryWorks) && plannedBuilding != Building.Planks && plannedBuilding != Building.Warehouse && plannedBuilding != Building.Quarry && settlement != null)
                 preview = settlement.StoryModel(plannedBuilding == Building.Mill ? 1 : 0, cell, true);
             if (preview == null)
                 preview = Piece("Размещение", cell, PrimitiveType.Cube, Color.white, .8f,
@@ -1272,12 +1463,28 @@ public sealed partial class StoryOpening
             previewTint ??= new MaterialPropertyBlock();
         }
         preview.SetActive(true);
-        if (plannedBuilding == Building.Port) PositionPort(preview.transform, cell, !previewUsesPrefab);
-        else preview.transform.position = world.CellPosition(cell) + Vector3.up *
-            (!previewUsesPrefab && preview.transform.childCount == 0 ? preview.transform.localScale.y * .5f : .015f);
+        var pose = preview.transform;
+        if (plannedBuilding is Building.Port or Building.FisheryWorks)
+            PositionPort(pose, cell, !previewUsesPrefab);
+        else
+        {
+            pose.position = world.CellPosition(cell);
+            if (!previewUsesPrefab && pose.childCount == 0)
+                pose.position += Vector3.up * (pose.localScale.y * .5f);
+            if (plannedBuilding == Building.Planks)
+                pose.rotation = PlankRotation(cell);
+            else if (plannedBuilding == Building.Quarry)
+                PositionQuarry(pose, QuarryCliffAt(cell), cell);
+        }
         bool canPlace = CanConfirmBuilding(plannedBuilding, cell);
         PreviewWarehouseRoute(canPlace ? cell : -1);
-        panel.SetBody(ShoreText(shoreMessage));
+        if (plannedBuilding == Building.LoggingCamp) ShowLoggingRadius(cell, canPlace);
+        string reason = canPlace ? "" : plannedBuilding == Building.LoggingCamp && LoggingRadiusOverlaps(cell)
+            ? "\nРадиус пересекается с другой лесопилкой."
+            : plannedBuilding == Building.Quarry && QuarryCliffAt(cell) < 0
+                ? "\nРядом нужна открытая скала с запасом камня."
+                : "\nЗдесь нельзя построить. Выберите свободную подходящую клетку.";
+        panel.SetBody(ShoreText(shoreMessage + reason));
         var color = canPlace ? new Color(.22f,1f,.55f,.7f) : new Color(1f,.18f,.12f,.7f);
         shoreMarker.gameObject.SetActive(true);
         if (!IsExplored(cell)) cell = FrontierToward(cell);
@@ -1295,34 +1502,62 @@ public sealed partial class StoryOpening
     string shoreMessage;
     static readonly string[] CargoNames = {"Брёвна","Рыба","Доски","Лён","Канаты","Парусина","Смола","Камень"};
 
-    void OpenStocks()
+    string WarehouseTitle(int cell) => cell == warehouseCell ? "Главный склад" :
+        $"Склад {Shore.extraWarehouses.IndexOf(cell) + 2}";
+
+    int[] DawnForecast()
     {
+        var totals = (int[])Shore.morningCargo.Clone();
+        foreach (WorkerRole role in Enum.GetValues(typeof(WorkerRole)))
+        {
+            int amount = ForecastWorkerDelivery(role, out var cargo);
+            totals[(int)cargo] = Mathf.Max(totals[(int)cargo], amount);
+        }
+        return totals;
+    }
+
+    void OpenStocks() => ShowWarehouse(-1);
+
+    void ShowWarehouse(int cell)
+    {
+        if (!Shore.singleTribeLayout) cell = -1;
         modal = true;
         worldClick.Cancel();
-        panel.Show("Склад", $"Лимит на ресурс {StockLimit}   ·   Рыбы на ужин {Residents}",true);
+        SyncWarehouseTotals();
+        int limit = cell >= 0 ? WarehouseCapacity : StockLimit;
+        panel.Show(cell >= 0 ? WarehouseTitle(cell) : "Запасы поселения",
+            $"На один вид ресурса: {limit} · Рыбы на ужин: {MealsNeeded}", true);
         panel.StockGrid();
+        var forecast = cell < 0 && Shore.singleTribeLayout ? DawnForecast() : null;
         foreach (Cargo cargo in Enum.GetValues(typeof(Cargo)))
         {
             int i = (int)cargo;
-            int incoming = Shore.morningCargo != null && i < Shore.morningCargo.Length ? Shore.morningCargo[i] : 0;
-            int amount = StockBalance(cargo);
-            string delivery = incoming > 0 ? "+" + incoming + " утром" : null;
-            if (Shore.singleTribeLayout && cargo is (Cargo.Logs or Cargo.Fish))
-            {
-                var role = cargo == Cargo.Logs ? WorkerRole.Logging : WorkerRole.Fishing;
-                delivery = $"(+{ForecastWorkerDelivery(role,out _)})";
-            }
-            panel.StockTile(cargo.ToString(),amount,delivery,amount >= StockLimit);
+            int incoming = cell >= 0 ? WarehousePending(cell, cargo) : forecast?[i] ?? Shore.morningCargo[i];
+            int amount = cell >= 0 ? StoreAt(cell).amounts[i] : StockBalance(cargo);
+            panel.StockTile(cargo.ToString(), amount, incoming > 0 ? $"+{incoming} {(forecast == null ? "в пути" : "к рассвету")}" : null, amount >= limit);
         }
-        panel.Action("На остров",ShowShore);
+        if (Shore.singleTribeLayout)
+        {
+            if (cell == -1) panel.Action("Главный склад", () => ShowWarehouse(warehouseCell));
+            else
+            {
+                var stores = Shore.extraWarehouses.Prepend(warehouseCell).ToArray();
+                int index = Array.IndexOf(stores, cell);
+                if (index > 0) panel.Action("Предыдущий склад", () => ShowWarehouse(stores[index - 1]));
+                if (index >= 0 && index + 1 < stores.Length)
+                    panel.Action("Следующий склад", () => ShowWarehouse(stores[index + 1]));
+                panel.Action("Все запасы", OpenStocks);
+            }
+        }
+        panel.Action("На остров", ShowShore);
     }
 
     void RefreshStocks()
     {
-        panel.ShowStocks(progress.wood,progress.food,progress.boards,Shore.resin);
+        panel.ShowStocks(progress.wood,progress.food,progress.boards,Shore.resin,Shore.blocks);
     }
 
-    string ShoreText(string message) => Shore.singleTribeLayout ? message + (saveFailed ? "\nНе удалось сохранить игру." : "") : message + (Shore.singleTribeLayout && Shore.step < ShoreStep.Settled &&
+    string ShoreText(string message) => Shore.singleTribeLayout ? message + routeHint + (saveFailed ? "\nНе удалось сохранить игру." : "") : message + (Shore.singleTribeLayout && Shore.step < ShoreStep.Settled &&
         !string.IsNullOrEmpty(Shore.nightReport) ? "\n" + Shore.nightReport : "") + MorningReport() + CargoStatus() + routeHint
         + (Shore.flaxSite > 0 ? $"\nЛён {Shore.flax} · канаты {Shore.rope} · парусина {Shore.canvas} · смола {Shore.resin}" : "")
         + (Shore.step >= ShoreStep.House ? "\nНа рыбака: " + DailyOutput(WorkerRole.Fishing) : "")
@@ -1340,20 +1575,38 @@ public sealed partial class StoryOpening
         if (Shore.singleTribeLayout && !resolvingHours)
         {
             modal = true;
-            panel.Show("Подтвердить строительство", $"{TracePreview(BuildingTrace(building))}. Осталось {HoursLeft} ч.", true);
             int hours = building == Building.FisheryWorks ? Balance.FisheryWorksHours : Balance.ConstructionHours;
+            string timing = HoursLeft < hours
+                ? $"Нужны часы: {hours}, осталось {HoursLeft}. Продолжите после рассвета."
+                : $"Осталось {HoursLeft} ч.";
+            panel.Show("Подтвердить строительство", $"{TracePreview(BuildingTrace(building))}. {timing}", true);
+            var offer = BuildingOffer(building);
+            panel.MaterialStatus(offer.boards ? "Доски" : "Брёвна", offer.cost.ToString(),
+                offer.boards ? "Boards" : "Logs", BuildingStock(offer.boards) >= offer.cost);
+            int stoneCost = BuildingStoneCost(building);
+            if (stoneCost > 0) panel.MaterialStatus("Камень", stoneCost.ToString(), "Stone", StockBalance(Cargo.Stone) >= stoneCost);
             HourAction("Построить на выбранной клетке", hours, () => PlacePlannedBuilding(cell));
             panel.Action("Назад", ShowShore);
             return;
         }
         var (cost, useBoards, _) = BuildingOffer(building);
-        if (!TrySpendStock(useBoards ? Cargo.Boards : Cargo.Logs, cost))
+        if (!CanAffordBuilding(building, cost, useBoards) ||
+            !TrySpendStock(useBoards ? Cargo.Boards : Cargo.Logs, cost, cell))
             return;
+        int stone = BuildingStoneCost(building);
+        if (stone > 0) TrySpendStock(Cargo.Stone, stone, cell);
 
         AudioManager.Construction();
-        if (Shore.singleTribeLayout) progress.trace = Mathf.Min(TraceLimit, progress.trace + BuildingTrace(building));
+        if (Shore.singleTribeLayout) ChargeBuildingTrace(building);
         if (building != Building.Planks)
             plannedBuilding = Building.None;
+
+        if (BuildExtraFacility(building, cell))
+        {
+            Save();
+            ShowShore();
+            return;
+        }
 
         switch (building)
         {
@@ -1385,28 +1638,37 @@ public sealed partial class StoryOpening
                 homesteadNotice = "Дом готов.";
                 break;
             case Building.Quarry:
-                Shore.quarrySites.Add(selectedQuarryCliff);
+                int cliff = QuarryCliffAt(cell);
+                if (!Shore.quarrySites.Contains(cliff)) Shore.quarrySites.Add(cliff);
                 Shore.quarryFields ??= new List<QuarryField>();
-                Shore.quarryFields.Add(new QuarryField { cliff = selectedQuarryCliff, cell = cell });
-                DrawQuarry(selectedQuarryCliff);
+                Shore.quarryFields.Add(new QuarryField { cliff = cliff, cell = cell });
+                DrawQuarry(cliff, cell);
                 break;
             case Building.FisheryWorks:
                 Shore.fisheryWorksSitePlusOne = cell + 1;
                 DrawFisheryWorks();
-                SiteNotice(cell, "Рыбацкая верфь готова", "Fish");
+                SiteNotice(cell, "Рыбацкий промысел готов", "Building.FisheryWorks");
                 break;
             case Building.Mill:
                 BuildMill(cell);
+                break;
+            case Building.LoggingCamp:
+                BuildLoggingCamp(cell);
                 break;
             case Building.Warehouse:
                 Shore.extraWarehouses.Add(cell);
                 DrawWarehouse(cell);
                 SiteNotice(cell, "Склад готов", "Warehouse");
                 break;
+            case Building.CraftWorkshop:
+                Shore.craftWorkshopSitePlusOne = cell + 1;
+                DrawCraftWorkshop(cell);
+                SiteNotice(cell, "Мастерская готова", "Building.CraftWorkshop");
+                break;
             case Building.Flax:
                 Shore.flaxSite = cell + 1;
                 DrawFlaxYard(cell);
-                SiteNotice(cell, "Льняной двор готов", "Flax");
+                SiteNotice(cell, "Льняной двор готов", "Building.Flax");
                 break;
             case Building.Planks:
                 plankCells.Add(cell);
@@ -1428,10 +1690,10 @@ public sealed partial class StoryOpening
             return;
         }
 
-        if (Shore.villageDistrict && Shore.step >= ShoreStep.Village)
+        if (Shore.villageDistrict && Shore.step >= ShoreStep.Village && cell == villageMarket)
         {
-            if (cell == villageFire) { OpenVillageFire(); return; }
-            if (cell == villageMarket) { OpenVillageMarket(); return; }
+            OpenVillageMarket();
+            return;
         }
 
         if (Shore.singleTribeLayout && Shore.step >= ShoreStep.Crew && cell == platform)
@@ -1442,20 +1704,32 @@ public sealed partial class StoryOpening
             panel.Action("На остров", ShowShore);
             return;
         }
-        if (HasQuarryField(cell))
+        if (RepairQuestActive)
         {
-            SelectShoreWorkplace(cell,WorkerRole.Quarry,"Каменоломни");
+            SelectRepairSite(cell);
             return;
         }
-        if (cell == FisheryWorksCell)
+        if (Shore.singleTribeLayout && cell == tribalShipyard && Shore.step >= ShoreStep.Angler)
         {
-            SelectShoreWorkplace(cell,WorkerRole.Fishing,FisheryWorksName);
+            if (TeachingShore) SelectShoreWorkplace(cell, WorkerRole.Fishing, "Причал");
+            else ShowCampaignShipyard();
+            return;
+        }
+        if (HasQuarryField(cell))
+        {
+            SelectShoreWorkplace(cell, WorkerRole.Quarry, "Каменоломня");
+            return;
+        }
+        if (IsFacility(cell, Building.FisheryWorks) || ExtraBuildingAt(Shore, cell) == Building.Port)
+        {
+            SelectShoreWorkplace(cell, WorkerRole.Fishing,
+                IsFacility(cell, Building.FisheryWorks) ? FisheryWorksName : "Рыбацкий порт");
             return;
         }
         if (Shore.singleTribeLayout && Shore.step >= ShoreStep.Crew && OpenWorkHex(cell)) return;
         if (Shore.step >= ShoreStep.Crew && IsWarehouse(cell))
         {
-            OpenStocks();
+            ShowWarehouse(cell);
             AddDemolitionAction(cell);
             return;
         }
@@ -1465,25 +1739,9 @@ public sealed partial class StoryOpening
             ShowDemolition(cell);
             return;
         }
-        if (Shore.singleTribeLayout && Shore.step >= ShoreStep.Crew && cell == tribalShipyard)
-        {
-            if (Shore.step == ShoreStep.Settled) ShipyardMenu();
-            else
-            {
-                modal = true;
-                panel.Show("Племенная верфь", "Постройте порт и первый дом, чтобы начать сборку судна.", true);
-                panel.Action("На остров", ShowShore);
-            }
-            return;
-        }
         if (Shore.step == ShoreStep.Settled && NeighborCell(cell))
         {
             VisitNeighbor(cell == NeighborSite(NeighborPeople.Reed) ? NeighborPeople.Reed : NeighborPeople.Oak);
-            return;
-        }
-        if (Shore.singleTribeLayout && Shore.step == ShoreStep.Village && progress.repairAccepted)
-        {
-            SelectRepairSite(cell);
             return;
         }
         if (Shore.singleTribeLayout && Shore.step >= ShoreStep.Crew && cell == village)
@@ -1493,11 +1751,6 @@ public sealed partial class StoryOpening
             ShowStoryPage("elder.dockReady", true, ("trust", progress.trust));
             panel.ElderPortrait();
             panel.Action("Ежедневное поручение", ShowDailyOrder);
-            if (Shore.villageDistrict)
-            {
-                panel.Action("К костру",OpenVillageFire);
-                panel.Action("На рынок",OpenVillageMarket);
-            }
             if (Shore.departed > 0) panel.Action("Вернуть жителя", ShowReturnQuest);
             panel.Action("На остров", ShowShore);
             return;
@@ -1546,7 +1799,7 @@ public sealed partial class StoryOpening
                 if (night && Residents > 0)
                     Shore.lostSleep += slice * AssignedWorkers(Shore) / Residents;
                 if (TickShipments(slice)) AudioManager.ResourceGain();
-                AdvanceWork(Shore.singleTribeLayout && Shore.happiness < Balance.WorkHappinessThreshold && Shore.step >= ShoreStep.Crew ? slice * Balance.LowHappinessWorkMultiplier : slice);
+                AdvanceWork(Shore.singleTribeLayout && LowWorkerHappiness && Shore.step >= ShoreStep.Crew ? slice * Balance.LowHappinessWorkMultiplier : slice);
             }
             if (Shore.keeperBriefed && !night && Shore.daySeconds == Sunset) ShowShore();
             if (Shore.singleTribeLayout && Shore.waitingRecruits > 0 && AdmitWaitingRecruits())
@@ -1577,9 +1830,7 @@ public sealed partial class StoryOpening
         if (Shore.keeperBriefed && campaignClockLabel != null)
             campaignClockLabel.text = CampaignClockText();
         string message = shoreMessage;
-        if (Shore.step == ShoreStep.Crew || Shore.step == ShoreStep.Solo) message = WorkLabel();
-        if (Shore.singleTribeLayout && Shore.step == ShoreStep.Village && progress.repairAccepted)
-            message = RepairProgressText();
+        if (!Shore.singleTribeLayout && (Shore.step == ShoreStep.Crew || Shore.step == ShoreStep.Solo)) message = WorkLabel();
         if (!Shore.singleTribeLayout && (Shore.step == ShoreStep.Talk || Shore.step == ShoreStep.Village))
             message = shoreMessage.Substring(0, shoreMessage.LastIndexOf('\n') + 1) + WorkLabel();
         if (!Shore.singleTribeLayout && Shore.step == ShoreStep.Settled && plannedBuilding == Building.None) message = HomesteadText();
@@ -1609,18 +1860,41 @@ public sealed partial class StoryOpening
         return bay;
     }
 
-    const string TraceDescription = "След — это вмешательство в историю.\nОн растёт от действий, меняющих жизнь племени.\nКогда След достигает {limit}, экспедиция заканчивается поражением.";
+    const string TraceDescription = "След показывает, насколько изменился ход истории. При {limit} экспедиция заканчивается.";
+
+    void ChargeBuildingTrace(Building building)
+    {
+        int amount = Mathf.Min(BuildingTrace(building), TraceLimit - progress.trace);
+        if (amount <= 0) return;
+        progress.trace += amount;
+        Shore.traceCharges ??= new List<TraceCharge>();
+        int index = Shore.traceCharges.FindIndex(item => item.building == (int)building);
+        var charge = index < 0 ? new TraceCharge { building = (int)building } : Shore.traceCharges[index];
+        charge.amount += amount;
+        if (index < 0) Shore.traceCharges.Add(charge);
+        else Shore.traceCharges[index] = charge;
+    }
+
+    static readonly (Building kind, string name)[] traceBuildings =
+    {
+        (Building.House, "Дом"), (Building.LoggingCamp, "Лесопилка"), (Building.Mill, "Пильня"),
+        (Building.Quarry, "Каменоломня"), (Building.FisheryWorks, "Промысел"), (Building.Flax, "Льняной двор"),
+        (Building.CraftWorkshop, "Мастерская"), (Building.Warehouse, "Склад")
+    };
 
     void ShowFutureBay()
     {
         modal = true;
         worldClick.Cancel();
-        panel.Show("След",StoryDialogueData.Fill(TraceDescription,("limit",TraceLimit)),true);
-        panel.StatusBar("Вмешательство",progress.trace,TraceLimit,new Color(.94f,.66f,.40f));
-        panel.StatusRow($"При {TraceLimit}","Гибель героя");
-        if (Shore.hasMill) panel.StatusRow("Лесопилка","Мастерские в бухте","Mill");
-        if (Shore.quarrySites.Count > 0) panel.StatusRow("Каменоломня","Краны на причалах","Stone");
-
+        panel.Show("След", StoryDialogueData.Fill(TraceDescription, ("limit", TraceLimit)), true);
+        panel.StatusBar("Вмешательство", progress.trace, TraceLimit, new Color(.72f,.42f,.83f));
+        foreach (var (kind, name) in traceBuildings)
+        {
+            int used = Shore.traceCharges?.Find(item => item.building == (int)kind).amount ?? 0;
+            panel.StatusRow(name, $"+{BuildingTrace(kind)} за постройку · внесено {used}", "Building." + kind);
+        }
+        int other = progress.trace - (Shore.traceCharges?.Sum(item => item.amount) ?? 0);
+        if (other > 0) panel.StatusRow("Прочий и ранее накопленный", other.ToString());
         panel.Action("На остров", ShowShore);
     }
 
@@ -1643,39 +1917,17 @@ public sealed partial class StoryOpening
     }
 
     bool IsQuarryField(int cell) =>
-        distance.ContainsKey(cell) && (Shore.fields.Contains(cell) || TerrainAt(cell) == HexTileType.Grass) &&
+        distance.ContainsKey(cell) && (Shore.fields.Contains(cell) || TerrainAt(cell) is HexTileType.Grass or HexTileType.Sand or HexTileType.Stone) &&
         world.GetComponent<HexNatureLayer>()?.HasForest(cell) != true;
 
-    void OpenQuarry(int cliff)
-    {
-        if (Shore.quarrySites.Contains(cliff))
-        {
-            SelectShoreWorkplace(cliff,WorkerRole.Quarry,"Каменоломни");
-            return;
-        }
+    int QuarryCliffAt(int cell) => world.Neighbors(cell)
+        .Where(cliff => world.IsMountain(cliff) && IsExplored(cliff) && StoneRemaining(cliff) > 0)
+        .OrderBy(cliff => Shore.quarrySites.Contains(cliff))
+        .ThenBy(cliff => cliff)
+        .DefaultIfEmpty(-1).First();
 
-        modal = true;
-        worldClick.Cancel();
-        if (!AdvancedConstruction)
-        {
-            panel.Show("Скала", "Каменоломня станет доступна после разговора с Хранителем.", true);
-            panel.Action("На остров", ShowShore);
-            return;
-        }
-        selectedQuarryCliff = cliff;
-        bool hasField = world.Neighbors(cliff).Any(cell => CanPlaceBuilding(Building.Quarry,cell));
-        panel.Show("Каменоломня", hasField ? "Выберите поле у подножия скалы."
-            : "Нужно свободное поле у скалы. Если рядом лес, сначала вырубите его.", true);
-        panel.StatusRow("Стоимость",$"{QuarryCost} брёвен · 2 ч","Logs");
-        panel.StatusRow("След",$"+{BuildingTrace(Building.Quarry)}");
-        var chooseField = panel.QuarryFieldAction(() =>
-        {
-            plannedBuilding = Building.Quarry;
-            ShowShore();
-        });
-        chooseField.interactable = hasField;
-        panel.Action("Назад", ShowShore);
-    }
+    int FishRemainingToday => Mathf.Max(0, Balance.IslandFishPerDay - Shore.fishCaughtToday);
+    int StoneRemaining(int cliff) => Mathf.Max(0, Balance.StonePerDeposit - AlreadyExtracted(Shore.stoneDeposits, cliff));
 
     float QuarryCycle => CampaignHourSeconds;
 
@@ -1684,20 +1936,29 @@ public sealed partial class StoryOpening
 
     bool HasQuarryField(int cell) => Shore.quarryFields?.Any(site => site.cell == cell) == true;
 
-    void DrawQuarry(int cliff)
+    void PositionQuarry(Transform model, int cliff, int approach)
     {
-        int field = Shore.quarryFields?.Where(site => site.cliff == cliff)
-            .Select(site => site.cell).DefaultIfEmpty(-1).First() ?? -1;
+        if (cliff >= 0)
+        {
+            Vector3 front = Vector3.ProjectOnPlane(world.CellPosition(approach) - world.CellPosition(cliff), Vector3.up);
+            if (front.sqrMagnitude > 0f) model.rotation = Quaternion.LookRotation(front);
+        }
+        if (TryGetModelBounds(model, out var bounds))
+            model.position += Vector3.up * (world.CellPosition(approach).y - bounds.min.y);
+    }
+
+    void DrawQuarry(int cliff, int field = -1)
+    {
         bool hasField = field >= 0;
         int approach = hasField ? field : QuarryApproach(cliff);
-        Vector3 front = Vector3.ProjectOnPlane(world.CellPosition(approach) -
-            world.CellPosition(cliff), Vector3.up).normalized;
         var art = CreateCampaignVisual(quarryModel, "Каменоломня", hasField ? field : cliff);
         if (art != null)
         {
-            if (front.sqrMagnitude > 0f) art.rotation = Quaternion.LookRotation(front);
+            PositionQuarry(art, cliff, hasField ? field : cliff);
             return;
         }
+        Vector3 front = Vector3.ProjectOnPlane(world.CellPosition(approach) -
+            world.CellPosition(cliff), Vector3.up).normalized;
 
         for (int plank = 0; plank < 3; plank++)
         {
@@ -1711,9 +1972,24 @@ public sealed partial class StoryOpening
 
     bool OpenProductionSite(int cell)
     {
-        if (Shore.hasMill && cell == Shore.millCell)
+        if (IsFacility(cell, Building.CraftWorkshop))
         {
-            SelectShoreWorkplace(cell,WorkerRole.Sawing,"Лесопилка");
+            ShowCraftWorkshop(cell);
+            return true;
+        }
+        if (IsFacility(cell, Building.Flax))
+        {
+            SelectShoreWorkplace(cell, WorkerRole.Flax, "Льняной двор");
+            return true;
+        }
+        if (IsFacility(cell, Building.LoggingCamp))
+        {
+            OpenLoggingCamp(cell);
+            return true;
+        }
+        if (IsFacility(cell, Building.Mill))
+        {
+            SelectShoreWorkplace(cell, WorkerRole.Sawing, "Пильня");
             return true;
         }
         if (cell == Shore.saplingSite - 1)
@@ -1735,7 +2011,6 @@ public sealed partial class StoryOpening
             Save();
             ShowShore();
         });
-        panel.Action("Строительство", OpenCatalog);
         panel.Action("На остров", ShowShore);
         return true;
     }
@@ -1753,25 +2028,36 @@ public sealed partial class StoryOpening
     void TickQuarry(float elapsed)
     {
         if (Shore.quarrySites.Count == 0 || Shore.quarryWorkers == 0 || CargoWaiting(Cargo.Stone)) return;
+        int space = StockLimit - Shore.blocks - Shore.morningCargo[(int)Cargo.Stone];
+        int remaining = Shore.quarrySites.Sum(StoneRemaining);
+        if (space <= 0 || remaining == 0) return;
         float work = elapsed / QuarryCycle * Shore.quarryWorkers * QuarryWorkPerStone;
-        int stone = CompleteProductionCycles(ref Shore.quarrySeconds, work, QuarryWorkPerStone);
-        SendCargo(Cargo.Stone, Shore.quarrySites[0], stone);
+        int stone = Mathf.Min(space, remaining, CompleteProductionCycles(ref Shore.quarrySeconds, work, QuarryWorkPerStone));
+        foreach (int cliff in Shore.quarrySites)
+        {
+            int amount = Mathf.Min(stone, StoneRemaining(cliff));
+            if (amount <= 0) continue;
+            RecordExtraction(ref Shore.stoneDeposits, cliff, amount);
+            SendCargo(Cargo.Stone, cliff, amount);
+            stone -= amount;
+            if (stone == 0) break;
+        }
     }
 
     void CheckProductionHints()
     {
         if (!Shore.singleTribeLayout) return;
         if (!Shore.sawHint && Shore.hasMill && Shore.sawyers == 0 && progress.boards == 0 &&
-            progress.wood >= HouseCost + MillInput && !Shore.shipments.Any(s => s.cargo == Cargo.Boards))
+            progress.wood >= MillLogReserve + MillInput && !Shore.shipments.Any(s => s.cargo == Cargo.Boards))
         {
             Shore.sawHint = true;
             SiteNotice(Shore.millCell, Dialogues.Get("shore.mill").text, "Mill");
         }
         if (!Shore.canvasHint && Shore.yardStage <= 2 && Shore.rope >= Campaign.YardRiggingRope && Shore.canvas < Campaign.YardSailcloth &&
-            Shore.flaxSite > 0 && !Shore.weave && !Shore.shipments.Any(s => s.cargo == Cargo.Canvas))
+            HasCraftWorkshop && Shore.flax >= Balance.CraftFlaxPerItem * Balance.CanvasBatch)
         {
             Shore.canvasHint = true;
-            SiteNotice(Shore.flaxSite - 1, Dialogues.Get("shore.flax").text, "Flax");
+            SiteNotice(CraftWorkshopCell, "Изготовьте парусину в мастерской", "Building.CraftWorkshop");
         }
     }
 
@@ -1783,7 +2069,7 @@ public sealed partial class StoryOpening
     {
         if (!Shore.villageDistrict) return int.MaxValue;
         int index = resinSites.IndexOf(cell);
-        return index >= 0 && index < (Shore.resinHarvested?.Length ?? 0) ? ResinPerSite - Shore.resinHarvested[index] : ResinPerSite;
+        return index >= 0 && index < (Shore.resinHarvested?.Length ?? 0) ? Mathf.Max(0, ResinPerSite - Shore.resinHarvested[index]) : ResinPerSite;
     }
 
     int HarvestResin(int site,int requested)
@@ -1806,7 +2092,7 @@ public sealed partial class StoryOpening
         if (workers == 0 || Shore.villageDistrict && !resinSites.Any(site => IsExplored(site) && ResinRemaining(site) > 0)) return;
         int space = Shore.villageDistrict ? StockLimit - Shore.resin - Shore.morningCargo[(int)Cargo.Resin] : int.MaxValue;
         if (space <= 0) return;
-        int batches = Mathf.Min(space,CompleteProductionCycles(ref Shore.resinSeconds,elapsed * workers,ResinCycle));
+        int batches = Mathf.Min(space,CompleteProductionCycles(ref Shore.resinSeconds,elapsed * EffectiveCrew(workers),ResinCycle));
         if (!Shore.villageDistrict)
         {
             SendCargo(Cargo.Resin,Shore.singleTribeLayout ? resinGrove : NeighborSite(NeighborPeople.Oak),batches);
@@ -1823,8 +2109,73 @@ public sealed partial class StoryOpening
 
     int ShipyardCell => Shore.singleTribeLayout ? tribalShipyard : PortCell;
     Transform shipyardModel;
+    bool shipyardRepaired;
+
+    int CampaignShipBerth()
+    {
+        int firstWater = world.Neighbors(ShipyardCell).First(cell => !world.IsLand(cell));
+        Vector3 pier = world.CellPosition(ShipyardCell);
+        Vector3 outward = world.CellPosition(firstWater) - pier;
+        outward.y = 0f;
+        return world.Neighbors(firstWater)
+            .Where(cell => !world.IsLand(cell))
+            .OrderByDescending(cell => Vector3.Dot(world.CellPosition(cell) - pier, outward))
+            .DefaultIfEmpty(firstWater).First();
+    }
+
+    void DrawDamagedCampaignPier()
+    {
+        const string label = "Повреждённая верфь";
+        shipyardModel = damagedYardScene;
+        if (shipyardModel == null && !TakeLandmark(label + " (модель)", ShipyardCell, out shipyardModel))
+            TakeLandmark(label, ShipyardCell, out shipyardModel);
+        if (shipyardModel == null) return;
+
+        if (hiddenLandmarks.TryGetValue(ShipyardCell, out var objects))
+            objects.Remove(shipyardModel.gameObject);
+        shipyardModel.gameObject.SetActive(true);
+
+        int water = world.Neighbors(ShipyardCell).First(cell => !world.IsLand(cell));
+        Vector3 waterCenter = world.CellPosition(water);
+        Vector3 outward = waterCenter - world.CellPosition(ShipyardCell);
+        outward.y = 0f;
+        shipyardModel.SetPositionAndRotation(waterCenter, Quaternion.identity);
+        if (TryGetModelBounds(shipyardModel, out var bounds))
+        {
+            float span = Mathf.Max(bounds.size.x, bounds.size.z);
+            if (span > .001f) shipyardModel.localScale *= damagedYardFootprint * world.HexSize / span;
+        }
+
+        shipyardModel.rotation = Quaternion.LookRotation(outward);
+    }
+
     void DrawShipyard()
     {
+        if (Shore.singleTribeLayout)
+        {
+            bool repaired = progress.dockRepaired;
+            if (shipyardModel != null && shipyardRepaired != repaired)
+            {
+                shipyardModel.gameObject.SetActive(false);
+                shipyardModel = null;
+            }
+            if (shipyardModel == null)
+            {
+                shipyardRepaired = repaired;
+                if (!repaired) DrawDamagedCampaignPier();
+                else
+                {
+                    const string label = "Причал";
+                    var port = CreateCampaignVisual(portModel, label, ShipyardCell);
+                    shipyardModel = port ?? Piece(label, ShipyardCell, PrimitiveType.Cube,
+                        new Color(.49f,.34f,.22f), .78f,.15f);
+                    PositionPort(shipyardModel, ShipyardCell, port == null);
+                }
+            }
+            if (Shore.yardStage == ShipStageCount && !Shore.expeditionStarted)
+                voyage.MoorCampaignShip(CampaignShipBerth());
+            return;
+        }
         if (shipyardModel != null)
         {
             shipyardModel.gameObject.SetActive(false);
@@ -1923,17 +2274,33 @@ public sealed partial class StoryOpening
     int destinationLand = -1;
     bool viewingExpedition;
 
+    void RefreshExpeditionTarget()
+    {
+        voyage.CampaignMapTargetCell = Shore.yardStage == ShipStageCount && !Shore.expeditionReached ? destinationLand : -1;
+        voyage.SetCampaignDestination(world.IslandId(destinationLand), Dialogues.Get("expedition.destination").title);
+    }
+
     List<int> FindExpeditionCourse()
     {
         int berth = world.Neighbors(tribalShipyard).First(n => !world.IsLand(n));
         int home = world.IslandId(tribalShipyard);
         if (home < 0) return null;
         Vector3 origin = world.CellPosition(berth);
+        var reachable = new HashSet<int> { berth };
+        var frontier = new Queue<int>();
+        frontier.Enqueue(berth);
+        while (frontier.Count > 0)
+        {
+            foreach (int next in world.Neighbors(frontier.Dequeue()))
+                if (!world.IsLand(next) && reachable.Add(next)) frontier.Enqueue(next);
+        }
+
         destinationLand = world.Islands.Where(island => island.Id != home).SelectMany(island => island.Coast)
+            .Where(cell => world.Neighbors(cell).Any(reachable.Contains))
             .OrderBy(cell => (world.CellPosition(cell) - origin).sqrMagnitude).ThenBy(cell => cell)
             .DefaultIfEmpty(-1).First();
         if (destinationLand < 0) return null;
-        int coastWater = world.Neighbors(destinationLand).Where(n => !world.IsLand(n))
+        int coastWater = world.Neighbors(destinationLand).Where(reachable.Contains)
             .OrderBy(cell => (world.CellPosition(cell) - origin).sqrMagnitude).First();
         return HexRouteSearch.FindFewestSteps(berth, coastWater, world.Neighbors, cell => !world.IsLand(cell));
     }
@@ -1948,55 +2315,32 @@ public sealed partial class StoryOpening
         return directions[(octant + directions.Length) % directions.Length];
     }
 
-    string ShipManifest()
-    {
-        string[] names = { "Камень для опор", "Доски", "Канаты", "Парусина", "Смола", "Рыба в дорогу" };
-        var lines = new List<string>();
-        int item = 0;
-        for (int stage = 0; stage < ShipStageCount; stage++)
-        {
-            foreach (var (cargo, amount) in OrderAt(stage).costs)
-            {
-                int missing = Mathf.Max(0, amount - StockBalance(cargo));
-                lines.Add(names[item++] + " · " + (stage < Shore.yardStage ? $"поставлено {amount}" :
-                    $"на складе {StockBalance(cargo)}/{amount}, не хватает {missing}"));
-            }
-        }
-        if (Shore.yardStage >= LaunchStage)
-        {
-            bool loaded = Shore.yardStage == ShipStageCount;
-            lines.Add(loaded ? "На борту 8 рыбы." : Dialogues.Get("yard.provisions").text);
-            lines.Add($"Поселению после погрузки: {Mathf.Max(0, progress.food - (loaded ? 0 : Campaign.YardProvisionsFish))} рыбы. На ужин нужно {Residents}.");
-        }
-        if (Shore.expeditionStarted)
-            lines.Add(Shore.expeditionReached ? "Экспедиция высадилась на Каменном берегу." : "Экспедиция вышла в море.");
-        return string.Join("\n", lines);
-    }
+    bool CanBoardCampaignShip() => settlement.IsAshore && !settlement.IsTransitioning &&
+        Shore.yardStage == ShipStageCount && progress.day <= CampaignDays && progress.trace < TraceLimit;
 
-    void PrepareDeparture()
+    void BoardCampaignShip()
     {
-        if (Shore.yardStage != ShipStageCount || Shore.expeditionStarted) return;
-        modal = true;
-        worldClick.Cancel();
-        if (FindExpeditionCourse() == null)
+        if (!CanBoardCampaignShip()) return;
+        if (Shore.expeditionStarted)
         {
-            panel.Show("Верфь", "Из этой бухты нет водного пути к другому острову.", true);
+            FinishCampaignBoarding();
+            return;
+        }
+        if (destinationLand < 0 && FindExpeditionCourse() == null)
+        {
+            modal = true;
+            worldClick.Cancel();
+            panel.Show("Причал", "Из этой бухты нет водного пути к другому острову.", true);
             panel.Action("Назад", ShipyardMenu);
             return;
         }
 
-        var dialogue = Dialogues.Get("keeper.departure");
-        panel.StoryDialogue(dialogue.title, StoryDialogueData.Fill(dialogue.text, ("direction", CoastDirection())));
-        panel.Action(dialogue.Answer("depart"), BoardCampaignShip);
-        panel.Action("Назад", ShipyardMenu);
+        ShowKeeperDialogue("keeper.departure", 0, FinishCampaignBoarding);
     }
 
-    void BoardCampaignShip()
+    void FinishCampaignBoarding()
     {
-        if (!settlement.IsAshore || settlement.IsTransitioning || Shore.yardStage != ShipStageCount ||
-            progress.day > CampaignDays || progress.trace >= TraceLimit) return;
-
-        if (!Shore.expeditionStarted && destinationLand < 0) FindExpeditionCourse();
+        if (!CanBoardCampaignShip()) return;
         Shore.expeditionStarted = true;
         ViewExpedition();
         Save();
@@ -2012,19 +2356,44 @@ public sealed partial class StoryOpening
         else ShowExpeditionHud();
     }
 
+    void ShowCampaignMap(bool open)
+    {
+        if (voyageCanvas != null)
+        {
+            voyageCanvas.enabled = open;
+            voyageCanvas.gameObject.SetActive(open);
+        }
+        if (voyageRaycaster != null) voyageRaycaster.enabled = open;
+        panel.gameObject.SetActive(!open);
+        worldClick.Cancel();
+    }
+
+    void OpenCampaignMap()
+    {
+        if (voyage.IsMapOpen || !viewingExpedition && voyage.CampaignMapTargetCell < 0) return;
+        voyage.SetMapOpen(true);
+        AudioManager.MapOpen();
+    }
+
     void OnCampaignLanding(int cell)
     {
+        voyage.SetMapOpen(false);
         int id = world.IslandId(cell);
         if (id == world.IslandId(beach))
         {
             viewingExpedition = false;
             settlement.SelectTool(IslandSettlement.Tool.Select);
+            if (distance.ContainsKey(cell)) progress.cell = cell;
             FrameExploredShore(cell);
             ShowShore();
         }
         else
         {
-            if (destinationLand >= 0 && world.IslandId(destinationLand) == id) Shore.expeditionReached = true;
+            if (destinationLand >= 0 && world.IslandId(destinationLand) == id)
+            {
+                Shore.expeditionReached = true;
+                RefreshExpeditionTarget();
+            }
             ShowExpeditionHud();
         }
         Save();
@@ -2032,7 +2401,7 @@ public sealed partial class StoryOpening
 
     void ShowIslandFeedback(string message)
     {
-        if (viewingExpedition && !modal && settlement.IsAshore) panel.SetBody(message);
+        if (viewingExpedition && !modal) panel.SetBody(message);
     }
 
     void ShowExpeditionHud()
@@ -2044,16 +2413,20 @@ public sealed partial class StoryOpening
         if (settlement.IsAshore)
         {
             int id = world.IslandId(settlement.PlayerCell);
-            string title = voyage.IslandName(id);
-            string message = world.IslandId(destinationLand) == id && Shore.expeditionReached
-                ? "Вы высадились на Каменном берегу." : settlement.Message;
-            panel.Show(title, message, false);
+            if (destinationLand >= 0 && world.IslandId(destinationLand) == id && Shore.expeditionReached)
+            {
+                ShowDemoEnding();
+                return;
+            }
+            panel.Show(voyage.IslandName(id), settlement.Message, false);
             panel.Action("К кораблю", () => { settlement.BoardShip(); Save(); });
             if (world.IslandId(beach) != id) panel.Action("Строительство", ShowExpeditionBuildMenu);
         }
         else
+        {
             panel.Show("В море", "Выберите воду, чтобы проложить путь, или берег для высадки.", false);
-        panel.Action("Открытые места", () => ShowDiscoveryJournal(ShowExpeditionHud));
+            panel.Action("Карта мира", OpenCampaignMap);
+        }
         if (!Shore.expeditionReached && destinationLand >= 0)
             panel.Action("Вспомнить слова Хранителя", () =>
             {
@@ -2062,6 +2435,18 @@ public sealed partial class StoryOpening
                 panel.StoryDialogue(dialogue.title, StoryDialogueData.Fill(dialogue.text, ("direction", CoastDirection())));
                 panel.Action(dialogue.Answer("return"), ShowExpeditionHud);
             });
+    }
+
+    void ShowDemoEnding()
+    {
+        modal = true;
+        if (!Shore.expeditionFinaleSeen)
+        {
+            Shore.expeditionFinaleSeen = true;
+            if (restoring) saveAfterRestore = true;
+        }
+        var scene = Dialogues.Get("expedition.demoEnd");
+        panel.ExpeditionCutscene(scene.text, ReturnToMainMenu);
     }
 
     void ShowExpeditionBuildMenu()
@@ -2104,8 +2489,73 @@ public sealed partial class StoryOpening
 
     void ShowYardLedger()
     {
-        panel.Show("Ведомость верфи",ShipManifest(),true);
-        panel.Action("К верфи",ShipyardMenu);
+        panel.Show("Материалы для судна", "На складе / требуется для этапа", true);
+        for (int stage = 0; stage < ShipStageCount; stage++)
+        {
+            foreach (var (cargo, amount) in OrderAt(stage).costs)
+            {
+                bool delivered = stage < Shore.yardStage;
+                int stock = StockBalance(cargo);
+                panel.MaterialStatus(CargoNames[(int)cargo], delivered ? $"Сдано {amount}" : $"{stock} / {amount}",
+                    cargo.ToString(), delivered || stock >= amount);
+            }
+        }
+        panel.Action("К постройке судна", ShipyardMenu);
+    }
+
+    string CampaignNextTask()
+    {
+        if (Shore.expeditionStarted) return "Экспедиция в пути";
+        if (Shore.yardStage == ShipStageCount) return Dialogues.Get("expedition.destination").text;
+        int millStone = Shore.hasMill ? 0 : BuildingStoneCost(Building.Mill);
+        int stoneGoal = Mathf.Max(millStone, Shore.yardStage == 0 ? Campaign.YardSupportStone : 0);
+        if (Shore.blocks < stoneGoal)
+        {
+            if (!QuarryWorksites().Any(site => ActiveQuarryCliff(site) >= 0))
+            {
+                int missingLogs = QuarryCost - progress.wood;
+                return missingLogs > 0
+                    ? $"Заготовьте ещё {missingLogs} бр., чтобы построить каменоломню и добыть камень для пильни и судна."
+                    : $"Откройте «Строительство» и выберите каменоломню ({QuarryCost} бр.). Поставьте её на свободном гексе рядом с открытой скалой.";
+            }
+            if (Shore.quarryWorkers == 0)
+                return FreeWorkers > 0
+                    ? "Щёлкните по каменоломне и назначьте одного рабочего. Камень поступит к следующему рассвету."
+                    : "Откройте «Свободно», снимите одного рабочего с другой работы и назначьте его в каменоломню.";
+            if (Shore.blocks < millStone)
+                return $"Каменоломня работает. Для пильни нужен камень: {Shore.blocks}/{millStone}. Проверьте поставку перед рассветом.";
+        }
+        if (!Shore.hasMill) return "Откройте «Строительство» и поставьте пильню. Она перерабатывает брёвна в доски.";
+        if (Shore.sawyers == 0 && Shore.yardStage < 2)
+            return "Щёлкните по пильне и назначьте пильщика. Первые доски пригодятся для корпуса и других построек.";
+        if (!HasLoggingCamp && progress.boards >= Balance.LoggingCampBoards)
+            return "Поставьте лесопилку рядом с лесом, чтобы пополнять запас брёвен для пильни.";
+        if (Shore.yardStage == 1 && progress.boards < Campaign.YardHullBoards)
+            return "Заготовьте брёвна или назначьте лесорубов. Пильщики в пильне сделают доски для корпуса.";
+        if (Shore.yardStage == 2 && Shore.flaxSite == 0)
+            return "Постройте льняной двор и назначьте рабочего, чтобы получать лён к рассвету.";
+        if (Shore.yardStage == 2 && !HasCraftWorkshop && (Shore.rope < Campaign.YardRiggingRope || Shore.canvas < Campaign.YardSailcloth))
+            return "Постройте мастерскую, чтобы изготовить канаты и парусину.";
+        if (Shore.yardStage == 2 && (Shore.rope < Campaign.YardRiggingRope || Shore.canvas < Campaign.YardSailcloth))
+            return "Откройте мастерскую и сделайте канаты и парусину из льна.";
+        if (Shore.yardStage == 3 && Shore.resin < Campaign.YardSealResin)
+            return "Найдите жёлтые деревья и соберите смолу для корпуса.";
+        if (Shore.yardStage == LaunchStage && progress.food < Campaign.YardProvisionsFish)
+            return "Накопите рыбу для отплытия. Рабочие приносят улов к рассвету.";
+        return "Откройте «Постройка судна», чтобы передать материалы на причале.";
+    }
+
+    void FocusCampaignShip()
+    {
+        ShowShore();
+        cameraRig?.FocusAt(voyage.ShipPosition);
+    }
+
+    void ShowCampaignShipyard()
+    {
+        if (TeachingShore) return;
+        cameraRig?.FocusIfOutsideFrame(world.CellPosition(tribalShipyard));
+        ShipyardMenu();
     }
 
     void ShipyardMenu()
@@ -2118,14 +2568,13 @@ public sealed partial class StoryOpening
         if (Shore.singleTribeLayout)
         {
             string heading = stage < ShipStageCount ? $"{stage+1}/{ShipStageCount} · {YardStages[stage]}"
-                : Shore.expeditionStarted ? "Экспедиция на Каменный берег" : "Судно готово к отплытию";
-            panel.Show("Племенная верфь",heading,true);
-            panel.IslandHud(OpenStocks);
+                : Shore.expeditionStarted ? "Экспедиция на Рудный остров" : "Судно готово к отплытию";
+            panel.Show("Постройка судна", heading, true);
+            panel.IslandHud(OpenStocks, mainScreen: true);
             RefreshStocks();
             panel.ConstructionButton(OpenCatalog);
             panel.CrewHud(FreeWorkers,Residents,() => WorkerPanel());
-            panel.MeterCommand("След",progress.trace,new Color32(142,88,177,255),ShowFutureBay,true,TraceLimit);
-            panel.MeterCommand("Довольство",Shore.happiness,Shore.happiness < Balance.WorkHappinessThreshold ? new Color(.96f,.57f,.33f) : new Color(.50f,.84f,.64f),ShowWelfare);
+            ShowCampaignMeters();
             ShowShoreClock();
             var badges = new StoryOpeningPanel.YardBadge[YardStages.Length];
             for (int i = 0; i < badges.Length; i++)
@@ -2145,26 +2594,29 @@ public sealed partial class StoryOpening
             {
                 panel.SetBody(heading + "\n" + Dialogues.Get("yard.provisions").text);
                 int food = Mathf.Max(0,progress.food-OrderAt(stage).costs[0].amount);
-                panel.StatusRow("Рыба на берегу",$"{food} · на ужин {Residents}","Fish");
+                panel.StatusRow("Рыба на берегу",$"{food} · на ужин {MealsNeeded}","Fish");
             }
             if (stage == ShipStageCount && !Shore.expeditionStarted)
-                panel.Action("Подготовиться к отплытию", PrepareDeparture);
+                panel.Action("Подготовиться к отплытию", BoardCampaignShip);
             if (Shore.expeditionStarted)
                 panel.Action("Выйти в море", BoardCampaignShip);
         }
-        else panel.Show(Shore.singleTribeLayout ? "Племенная верфь" : "Верфь при рыбацком порте", stage == ShipStageCount
+        else panel.Show("Верфь при рыбацком порте", stage == ShipStageCount
             ? Dialogues.Get("yard.ready").text
-            : $"На складе: брёвна {progress.wood}, доски {progress.boards}, канаты {Shore.rope}, парусина {Shore.canvas}, смола {Shore.resin}, рыба {progress.food}." + (Shore.singleTribeLayout ? $" Камень: {Shore.blocks}. Смолу собирают в роще." : "\nО сборе смолы договоритесь с Дубравичами."), true);
+            : $"На складе: брёвна {progress.wood}, доски {progress.boards}, канаты {Shore.rope}, парусина {Shore.canvas}, смола {Shore.resin}, рыба {progress.food}.\nО сборе смолы договоритесь с Дубравичами.", true);
         if (stage < ShipStageCount)
         {
             UnityEngine.UI.Button button = null;
             button = panel.Action((Shore.singleTribeLayout ? YardActions[stage] : ShipOrderTitle(stage)) + (Shore.singleTribeLayout ? $" · {Campaign.YardStageHours} ч" + (stage == LaunchStage - 1 ? " · " + TracePreview(Campaign.SealHullTrace) : "") : ""), () =>
             {
-                if (button.isActiveAndEnabled)
-                {
-                    if (Shore.singleTribeLayout) SpendHours(Campaign.YardStageHours, () => CompleteShipOrder(stage));
-                    else CompleteShipOrder(stage);
-                }
+                if (!button.isActiveAndEnabled || !button.IsInteractable() || Shore.yardStage != stage ||
+                    !CanFillShipOrder(stage)) return;
+                if (!Shore.singleTribeLayout) { CompleteShipOrder(stage); return; }
+
+                SpendHours(Campaign.YardStageHours, () => CompleteShipOrder(stage));
+                if (!AwaitingDawn && progress.day <= CampaignDays && progress.trace < TraceLimit &&
+                    Shore.yardStage < ShipStageCount)
+                    ShipyardMenu();
             });
             if (Shore.singleTribeLayout) panel.StyleYardOrder(button);
             button.interactable = CanFillShipOrder(stage) && (!Shore.singleTribeLayout || HoursLeft >= Campaign.YardStageHours);
@@ -2198,12 +2650,13 @@ public sealed partial class StoryOpening
 
         var order = OrderAt(stage);
         foreach (var (cargo, amount) in order.costs)
-            StockBalance(cargo) -= amount;
+            TrySpendStock(cargo, amount, ShipyardCell);
 
         if (Shore.singleTribeLayout && stage == LaunchStage - 1) progress.trace = Mathf.Min(TraceLimit, progress.trace + Campaign.SealHullTrace);
         Shore.yardStage++;
+        if (Shore.singleTribeLayout && Shore.yardStage == ShipStageCount) RefreshExpeditionTarget();
         DrawShipyard();
-        SiteNotice(ShipyardCell, order.notice, "Port");
+        SiteNotice(ShipyardCell, order.notice, "Ship");
         AudioManager.YardOrder();
         Save();
         if (Shore.singleTribeLayout && Shore.yardStage == ShipStageCount)
@@ -2211,7 +2664,7 @@ public sealed partial class StoryOpening
             ShowShore();
             cameraRig?.FocusIfOutsideFrame(voyage.ShipPosition);
         }
-        else ShipyardMenu();
+        else if (!Shore.singleTribeLayout) ShipyardMenu();
     }
 
     void UpdateLaunchCountdown()
@@ -2230,25 +2683,40 @@ public sealed partial class StoryOpening
 
     void AdvanceWork(float elapsed)
     {
+        float shiftSeconds = elapsed;
+        if (Shore.singleTribeLayout && LowWorkerHappiness)
+            elapsed *= Balance.LowHappinessWorkMultiplier;
         int fishers = Shore.anglers;
-        if (fishers > 0 && !CargoWaiting(Cargo.Fish))
+        if (fishers > 0 && !CargoWaiting(Cargo.Fish) && (!Shore.singleTribeLayout || FishRemainingToday > 0))
         {
-            int catches = CompleteProductionCycles(ref Shore.fishSeconds, elapsed * fishers * FishingWorkRate,
+            float crew = TeachingShore ? fishers : EffectiveCrew(fishers);
+            int catches = CompleteProductionCycles(ref Shore.fishSeconds, elapsed * crew * FishingWorkRate,
                 Shore.singleTribeLayout ? CampaignHourSeconds : CatchSeconds);
-            if (SendCargo(Cargo.Fish, FishingWorkCell, FishingWorkYield * catches))
+            int amount = FishingWorkYield * catches;
+            if (Shore.singleTribeLayout)
+            {
+                int space = StockLimit - progress.food - Shore.morningCargo[(int)Cargo.Fish];
+                amount = Mathf.Clamp(amount, 0, Mathf.Max(0, Mathf.Min(FishRemainingToday, space)));
+                Shore.fishCaughtToday += amount;
+            }
+            if (Shore.singleTribeLayout ? DeliverFish(amount) : SendCargo(Cargo.Fish, FishingWorkCell, amount))
                 AudioManager.FishCaught();
         }
-        if (BriefedOnBuilding && Shore.step < ShoreStep.Settled)
+        if (Shore.singleTribeLayout)
         {
+            if (Shore.step < ShoreStep.Crew) return;
+            TickMillForest(shiftSeconds);
             TickMill(elapsed);
-            TickFlax(elapsed);
-            TickQuarry(elapsed);
+            if (Shore.step == ShoreStep.Settled)
+            {
+                TickResin(elapsed);
+                CheckProductionHints();
+            }
+            return;
         }
+
         switch (Shore.step)
         {
-            case ShoreStep.Village when Shore.singleTribeLayout:
-
-                break;
             case ShoreStep.Solo:
             case ShoreStep.Village:
             case ShoreStep.Talk:
@@ -2256,15 +2724,12 @@ public sealed partial class StoryOpening
                 if (Shore.step == ShoreStep.Solo && Shore.work >= Campaign.SoloWorkForLanguage) { AdvanceShore(ShoreStep.Language); return; }
                 break;
             case ShoreStep.Crew:
-                int labor = Shore.singleTribeLayout ? Cutters : 1 + Cutters;
-                int previousLogs = Mathf.FloorToInt(Shore.work / CampaignHourSeconds);
+                int labor = 1 + Cutters;
                 Shore.work = Mathf.Min(LoggingWork, Shore.work + labor * elapsed * LoggingWorkRate);
-                int logs = Mathf.FloorToInt(Shore.work / CampaignHourSeconds) - previousLogs;
-                if (Shore.singleTribeLayout && SendCargo(Cargo.Logs, grove, logs)) AudioManager.WoodChop();
                 if (Shore.work >= LoggingWork)
                 {
-                    if (!Shore.singleTribeLayout && SendCargo(Cargo.Logs, grove, LogsPerPlot)) AudioManager.WoodChop();
-                    if (!Shore.singleTribeLayout) Shore.loggers = 0;
+                    if (SendCargo(Cargo.Logs, grove, LogsPerPlot)) AudioManager.WoodChop();
+                    Shore.loggers = 0;
                     ClearFirstForest();
                     AdvanceShore(ShoreStep.Port);
                     return;

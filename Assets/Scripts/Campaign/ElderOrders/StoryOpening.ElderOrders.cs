@@ -70,7 +70,8 @@ public sealed partial class StoryOpening
         bool settled = Shore.step == ShoreStep.Settled;
         bool forest = (settled || Shore.hasMill) && distance.Keys.Any(AvailableForest);
         var context = new ElderOrders.DayContext(progress.day, world.Seed, OrderHasRoom, settled, Shore.hasMill,
-            Shore.flaxSite > 0, forest || Shore.woodQueue.Count > 0, forest || progress.wood >= HouseCost + MillInput);
+            Shore.flaxSite > 0, forest || Shore.woodQueue.Count > 0, forest || progress.wood >= MillLogReserve + MillInput,
+            HasCraftWorkshop && (Shore.flaxSite > 0 || Shore.flax >= Balance.CraftFlaxPerItem * Balance.CanvasBatch));
         ApplyOrderState(DailyOrders.Refresh(current, context, OrderStock));
     }
 
@@ -104,6 +105,7 @@ public sealed partial class StoryOpening
             else
                 panel.Action(page.Answer("8"), AcceptDailyOrder);
         }
+        panel.ElderPortrait();
         panel.Action(page.Answer("9"), ShowShore);
     }
 

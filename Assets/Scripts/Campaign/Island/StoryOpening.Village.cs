@@ -1,11 +1,26 @@
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using static StoryProgress;
 
 public sealed partial class StoryOpening
 {
+    [Header("Поселение · размер и фасады")]
+    [SerializeField, Min(.1f), Tooltip("Общая ширина дома старейшины и рынка по самой длинной стороне, в долях размера гекса.")]
+    private float villageBuildingFootprint = 1.55f;
+    [SerializeField, Tooltip("Направление фасада обычного дома относительно локальной оси +Z, в градусах.")]
+    private float villageHouseFrontYaw = -90f;
+    [SerializeField, Tooltip("Направление фасада дома старейшины относительно локальной оси +Z, в градусах.")]
+    private float villageElderFrontYaw = 180f;
+    [SerializeField, Tooltip("Направление открытой стороны рынка относительно локальной оси +Z, в градусах.")]
+    private float villageMarketFrontYaw = 90f;
+    [SerializeField, Min(0f), Tooltip("Насколько опустить основание дома старейшины в грунт, в долях размера гекса.")]
+    private float villageHouseSink = .15f;
+
     int village;
-    Transform dock, helper;
+    const int VillageHomeCount = 2;
+    readonly HashSet<int> villageHomeCells = new();
+    Transform dock;
     readonly GameObject[] legacyDockPlanks = new GameObject[7];
     Transform damagedDock, repairedDock;
 
@@ -31,6 +46,7 @@ public sealed partial class StoryOpening
     void CreateVillage()
     {
         LocateVillage(Shore);
+        villageHomeCells.Clear();
         dock = villageAnchor;
         dock.gameObject.SetActive(true);
         dock.position = world.CellPosition(village);
@@ -41,7 +57,10 @@ public sealed partial class StoryOpening
             world.GetComponent<HexNatureLayer>()?.ClearForBuilding(village);
             if (Shore.villageDistrict)
             {
-                VillageHome(0,0,15f,.77f);
+                if ((elderHouseModel != null && TakeLandmark("Дом старейшины (модель)", village, out var elderHome)) ||
+                    TakeLandmark("Дом старейшины", village, out elderHome))
+                    PositionVillageBuilding(elderHome, village, villageElderFrontYaw, villageHouseSink);
+                DrawVillageHomes();
                 DrawVillageDistrict();
             }
             else
@@ -54,12 +73,6 @@ public sealed partial class StoryOpening
         if (Shore?.singleTribeLayout == true)
             DrawStartingLandmarks();
 
-        var elder = CreateCampaignVisual(elderModel, "Старейшина", village) ??
-            Piece("Старейшина", village, PrimitiveType.Capsule, new Color(.58f,.33f,.62f),.29f,.48f);
-        elder.position += dock.right * (.48f * world.HexSize);
-        helper = CreateCampaignVisual(helperModel, "Помощник племени", village) ??
-            Piece("Помощник племени",village,PrimitiveType.Capsule,new Color(.22f,.58f,.46f),.28f,.46f);
-        helper.position -= dock.right * (.48f * world.HexSize);
         RefreshVillage();
     }
 
@@ -87,9 +100,7 @@ public sealed partial class StoryOpening
         foreach (int site in resinSites)
         {
             if (Shore.spreadResources) nature?.ClearForBuilding(site);
-            var stump = resinStumpModel == resinModel ? null : resinStumpModel;
-            _ = CreateCampaignVisual(stump, "Смоляной пень", site) ??
-                Piece("Смоляной пень", site, PrimitiveType.Cylinder, new Color(.37f,.24f,.12f), .40f,.10f);
+
             var resin = CreateCampaignVisual(resinModel, "Смола", site);
             if (resin == null)
             {
@@ -98,8 +109,8 @@ public sealed partial class StoryOpening
             }
             else if (TryGetModelBounds(resin, out var bounds))
             {
-                float height = .72f * world.HexSize;
-                if (bounds.size.y > height)
+                float height = 1.7f * world.HexSize;
+                if (bounds.size.y > .001f)
                 {
                     resin.localScale *= height / bounds.size.y;
                     TryGetModelBounds(resin, out bounds);
@@ -138,23 +149,11 @@ public sealed partial class StoryOpening
 
     void VillageHome(float across, float inland, float facing, float scale = .37f)
     {
-        bool elderHouse = Shore?.villageDistrict == true;
-        string label = elderHouse ? "Дом старейшины" : "Дом племени";
-        GameObject prefab = elderHouse ? elderHouseModel : villageHouseModel;
-        if (elderHouse)
-        {
-            var elderHome = CreateCampaignVisual(prefab, label, village);
-            if (elderHome == null && TakeLandmark(label, village, out elderHome)) elderHome.localScale *= scale;
-            if (elderHome != null)
-            {
-                elderHome.rotation = dock.rotation * Quaternion.Euler(0, facing, 0);
-                return;
-            }
-        }
-        var house = CreateCampaignBuilding(prefab, 0, label, village);
-        var hut = house != null ? house.transform : Piece("Дом племени", village, PrimitiveType.Cube,
+        const string label = "Дом племени";
+        var house = CreateCampaignBuilding(villageHouseModel, 0, label, village);
+        var hut = house != null ? house.transform : Piece(label, village, PrimitiveType.Cube,
             new Color(.73f,.47f,.25f), 1f,.75f);
-        if (prefab == null)
+        if (villageHouseModel == null)
         {
             if (house != null) TrackLandmark(house, village);
             hut.localScale *= scale;
@@ -164,65 +163,136 @@ public sealed partial class StoryOpening
         hut.rotation = dock.rotation * Quaternion.Euler(0, facing, 0);
     }
 
+    void DrawVillageHomes()
+    {
+        if (villageFire < 0) return;
+        var random = new System.Random(unchecked(world.Seed * 397 ^ villageFire));
+        var cells = world.Neighbors(villageFire).Where(CanPlaceVillageHome)
+            .OrderBy(_ => random.Next()).Take(VillageHomeCount).ToArray();
+
+        var nature = world.GetComponent<HexNatureLayer>();
+        for (int i = 0; i < cells.Length; i++)
+        {
+            int cell = cells[i];
+            if (!TakeLandmark($"Дом племени {i + 1}", cell, out var house)) continue;
+            villageHomeCells.Add(cell);
+            nature?.ClearForBuilding(cell);
+            house.localScale *= world.HexSize;
+            house.SetPositionAndRotation(world.CellPosition(cell), FaceVillageFire(cell, villageHouseFrontYaw));
+        }
+    }
+
+    bool IsVillageHomeLot(int cell, int elderCell) => distance.ContainsKey(cell) &&
+        cell != elderCell && cell != keeper && cell != beach && cell != grove && cell != startingWarehouse &&
+        cell != reservedFishingShore && cell != repairForest && cell != platform && cell != tribalShipyard &&
+        !IsResinSite(cell) && !IsVillageDistrict(cell);
+
+    bool CanPlaceVillageHome(int cell)
+    {
+        if (!IsVillageHomeLot(cell, village)) return false;
+
+        if (cell == Shore.warehouseSite - 1 || cell == FirstHouseCell || cell == Shore.saplingSite - 1 ||
+            Shore.houses?.Contains(cell) == true || Shore.extraWarehouses?.Contains(cell) == true ||
+            Shore.planks?.Contains(cell) == true || Shore.woodQueue?.Contains(cell) == true ||
+            Shore.fields?.Contains(cell) == true || HasQuarryField(cell) ||
+            Shore.quarrySites?.Contains(cell) == true || NeighborCell(cell) ||
+            ExtraBuildingAt(Shore, cell) != Building.None)
+            return false;
+
+        return cell != PrimaryFacility(Shore, Building.Port) && cell != PrimaryFacility(Shore, Building.FisheryWorks) &&
+            cell != PrimaryFacility(Shore, Building.Mill) && cell != PrimaryFacility(Shore, Building.Flax) &&
+            cell != PrimaryFacility(Shore, Building.LoggingCamp) && cell != PrimaryFacility(Shore, Building.CraftWorkshop);
+    }
+
+    Quaternion FaceVillageFire(int cell, float frontYaw)
+    {
+        Vector3 direction = world.CellPosition(villageFire) - world.CellPosition(cell);
+        direction.y = 0f;
+        return Quaternion.LookRotation(direction) * Quaternion.Euler(0f, -frontYaw, 0f);
+    }
+
+    void PositionVillageBuilding(Transform building, int cell, float frontYaw, float groundSink = 0f)
+    {
+        Vector3 ground = world.CellPosition(cell) - Vector3.up * (groundSink * world.HexSize);
+        building.SetPositionAndRotation(ground, Quaternion.identity);
+        if (TryGetModelBounds(building, out var bounds))
+        {
+            float span = Mathf.Max(bounds.size.x, bounds.size.z);
+            if (span > .001f) building.localScale *= villageBuildingFootprint * world.HexSize / span;
+        }
+
+        building.rotation = FaceVillageFire(cell, frontYaw);
+        if (TryGetModelBounds(building, out bounds))
+            building.position += ground - new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+    }
+
+    bool IsVillageDecoration(int cell) => Shore?.villageDistrict == true && cell >= 0 &&
+        (cell == villageFire || villageHomeCells.Contains(cell));
+
+    Transform villageFireVisual;
+
     void DrawVillageDistrict()
     {
         var nature = world.GetComponent<HexNatureLayer>();
         nature?.ClearForBuilding(villageFire);
         nature?.ClearForBuilding(villageMarket);
-        var fire = CreateCampaignVisual(campfireModel, "Костёр", villageFire);
-        if (fire == null)
+        var fire = campfireScene;
+        if (fire != null)
         {
-            Color stone = new Color(.44f,.40f,.35f);
-            Vector3 center = world.CellPosition(villageFire);
-            for (int i = 0; i < 6; i++)
+            fire.position = world.CellPosition(villageFire);
+            fire.gameObject.SetActive(true);
+            if (TryGetModelBounds(fire, out var bounds) && bounds.size.sqrMagnitude > .000001f)
             {
-                float angle = i * Mathf.PI / 3;
-                var rock = Piece("Камни очага", villageFire, PrimitiveType.Sphere,stone,.19f,.13f);
-                rock.position = center + new Vector3(Mathf.Cos(angle) * .26f,.07f,Mathf.Sin(angle) * .26f) * world.HexSize;
+                float footprint = Mathf.Max(bounds.size.x, bounds.size.z, bounds.size.y * 1.28f);
+                fire.localScale *= campfireFootprint * world.HexSize / footprint;
+                TryGetModelBounds(fire, out bounds);
+                fire.position += world.CellPosition(villageFire) - new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
             }
-            fire = Piece("Огонь", villageFire, PrimitiveType.Sphere,new Color(1f,.45f,.08f),.23f,.34f);
+            TrackLandmark(fire.gameObject, villageFire);
         }
-        if (campfireLight != null)
+        villageFireVisual = fire;
+        if (campfireLight != null && fire != null)
         {
-            campfireLight.transform.position = fire.position;
-            campfireLight.range = 2.2f * world.HexSize;
-            campfireLight.gameObject.SetActive(fire.GetComponentInChildren<Light>(true) == null);
+            foreach (var embedded in fire.GetComponentsInChildren<Light>(true)) embedded.enabled = false;
+            campfireLight.transform.position = world.CellPosition(villageFire) + Vector3.up * (.35f * world.HexSize);
+            campfireLight.range = 3.6f * world.HexSize;
+            campfireLight.gameObject.SetActive(true);
         }
 
-        if (CreateCampaignVisual(marketModel, "Рынок", villageMarket) != null) return;
+        var market = CreateCampaignVisual(marketModel, "Рынок", villageMarket);
+        if (market != null)
+        {
+            PositionVillageBuilding(market, villageMarket, villageMarketFrontYaw);
+            return;
+        }
+
+        Quaternion rotation = FaceVillageFire(villageMarket, 0f);
+        Vector3 ground = world.CellPosition(villageMarket);
+        float scale = villageBuildingFootprint / .97f;
+        float unit = scale * world.HexSize;
+
+        void PlacePart(Transform part, Vector3 offset)
+        {
+            part.localScale *= scale;
+            part.SetPositionAndRotation(ground + rotation * (offset * unit), rotation);
+        }
+
         Color wood = new Color(.52f,.31f,.16f);
         var counter = Piece("Прилавок", villageMarket, PrimitiveType.Cube,wood,.84f,.24f);
         counter.localScale = new Vector3(.88f,.24f,.49f) * world.HexSize;
+        PlacePart(counter, Vector3.zero);
         for (int i = 0; i < 2; i++)
         {
             float side = i == 0 ? -1 : 1;
             var post = Piece("Стойка рынка", villageMarket, PrimitiveType.Cube,wood,.07f,.72f);
-            post.position += Vector3.right * (side * .43f * world.HexSize);
+            PlacePart(post, new Vector3(side * .43f, 0f, 0f));
             var basket = Piece("Корзина припасов", villageMarket, PrimitiveType.Cylinder,
                 i == 0 ? new Color(.37f,.55f,.53f) : new Color(.79f,.60f,.31f),.21f,.12f);
-            basket.position += new Vector3(side * .23f,.24f,0) * world.HexSize;
+            PlacePart(basket, new Vector3(side * .23f, .24f, 0f));
         }
         var roof = Piece("Навес рынка", villageMarket, PrimitiveType.Cube,new Color(.60f,.28f,.16f),.95f,.08f);
         roof.localScale = new Vector3(.97f,.08f,.55f) * world.HexSize;
-        roof.position += Vector3.up * (.72f * world.HexSize);
-    }
-
-    void OpenVillageFire()
-    {
-        modal = true;
-        worldClick.Cancel();
-        panel.Show("Костёр племени",HasStartingWarehouse
-            ? "Здесь жители собираются перед ужином." : "Здесь жители собираются вечером. Старейшина ждёт в большом доме.", true);
-        if (HasStartingWarehouse)
-        {
-            int catchWaiting = Shore.morningCargo[(int)Cargo.Fish];
-            int supper = Mathf.Min(StockLimit,progress.food + catchWaiting);
-            panel.StatusRow("Рыба к ужину",$"{supper} / {Residents} нужно","Fish");
-            panel.StatusRow("Жильё",$"{Beds} мест","House");
-            panel.StatusRow("До конца смены",$"{HoursLeft} ч");
-            panel.Action("Довольство",ShowWelfare);
-        }
-        panel.Action("На остров",ShowShore);
+        PlacePart(roof, new Vector3(0f, .72f, 0f));
     }
 
     void OpenVillageMarket()
@@ -242,7 +312,7 @@ public sealed partial class StoryOpening
 
         bool CanTrade(Cargo give,int price,Cargo receive,int amount) =>
             Shore.lastVillageTradeDay != progress.day && StockBalance(give) >= price &&
-            StockLimit - StockBalance(receive) >= amount;
+            SpaceForNewStock(receive) >= amount;
 
         void Offer(string label,Cargo give,int price,Cargo receive,int amount)
         {
@@ -273,7 +343,6 @@ public sealed partial class StoryOpening
                 if (plank != null) plank.SetActive(usePlanks && (repaired || (i != 2 && i != 4)));
             }
         }
-        helper.gameObject.SetActive(progress.hasHelper);
     }
 
     enum NeighborPeople { Reed, Oak }
@@ -299,7 +368,7 @@ public sealed partial class StoryOpening
             {
                 var sites = distance.Keys.Where(c => c != village && c != grove && c != beach &&
                     c != PortCell && c != FirstHouseCell && !NeighborCell(c) && !Shore.fields.Contains(c)
-                    && !Shore.houses.Contains(c) && !Shore.woodQueue.Contains(c) && (!Shore.hasMill || c != Shore.millCell));
+                    && !Shore.houses.Contains(c) && !Shore.woodQueue.Contains(c) && c != LoggingCampCell && c != CraftWorkshopCell && (!Shore.hasMill || c != Shore.millCell));
                 int other = people == NeighborPeople.Oak ? NeighborSite(NeighborPeople.Reed) : village;
                 cell = sites.OrderByDescending(c => people == NeighborPeople.Reed
                         ? world.Neighbors(c).Any(n => !world.IsLand(n))
@@ -418,7 +487,6 @@ public sealed partial class StoryOpening
             panel.Action(reed ? StoryDialogueData.Fill(Dialogues.Get("village.neighbor").Answer("12"), ("boatRepairBoards", BoatRepairBoards)) : StoryDialogueData.Fill(Dialogues.Get("village.neighbor").Answer("13"), ("winterFish", WinterFish)), () =>
             {
                 if (!TryFormAlliance(people)) return;
-                PositionCrew();
                 Save();
                 VisitNeighbor(people);
             }).interactable = StockBalance(SupplyCost(people).cargo) >= SupplyCost(people).amount;
@@ -512,7 +580,6 @@ public sealed partial class StoryOpening
     {
         if (!progress.dockRepaired || progress.helperGranted || progress.trust < 70) return false;
         progress.helperGranted = progress.hasHelper = true;
-        helper.gameObject.SetActive(true);
         return true;
     }
 }

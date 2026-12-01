@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// Сетка odd-q с плоскими гексагонами. Формулы координат и соседей взяты из руководства Amit Patel.
-// https://www.redblobgames.com/grids/hexagons/implementation.html
+
+
 internal readonly struct HexGridLayout
 {
     private static readonly Vector2Int[,] NeighborOffsets =

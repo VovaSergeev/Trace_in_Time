@@ -22,10 +22,10 @@ internal sealed class ElderOrders
     internal readonly struct DayContext
     {
         internal readonly int Day, Seed;
-        internal readonly bool HasRoom, Settled, HasMill, HasFlaxYard, CanGatherLogs, CanMakeBoards;
+        internal readonly bool HasRoom, Settled, HasMill, HasFlaxYard, CanGatherLogs, CanMakeBoards, CanMakeCanvas;
 
         internal DayContext(int day, int seed, bool hasRoom, bool settled, bool hasMill, bool hasFlaxYard,
-            bool canGatherLogs, bool canMakeBoards)
+            bool canGatherLogs, bool canMakeBoards, bool canMakeCanvas = false)
         {
             Day = day;
             Seed = seed;
@@ -35,6 +35,7 @@ internal sealed class ElderOrders
             HasFlaxYard = hasFlaxYard;
             CanGatherLogs = canGatherLogs;
             CanMakeBoards = canMakeBoards;
+            CanMakeCanvas = canMakeCanvas;
         }
     }
 
@@ -130,6 +131,7 @@ internal sealed class ElderOrders
             Condition.Settled => context.Settled,
             Condition.MillBuilt => context.HasMill,
             Condition.FlaxYardBuilt => context.HasFlaxYard,
+            Condition.CanvasAvailable => context.CanMakeCanvas || HasStock(order, stock),
             _ => true
         };
         if (!appears) return false;

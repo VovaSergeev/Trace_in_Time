@@ -118,8 +118,8 @@ public partial class HexWorldGenerator : MonoBehaviour
 
     public IEnumerable<int> Neighbors(int cell) => GridLayout.Neighbors(cell);
 
-    // Поиск в ширину адаптирован из примера Amit Patel, Red Blob Games (Apache-2.0).
-    // https://www.redblobgames.com/pathfinding/a-star/implementation.html#cpp-breadth-first-search
+
+
     public HashSet<int> LandRegion(int start)
     {
         var reached = new HashSet<int>();
@@ -202,11 +202,11 @@ public partial class HexWorldGenerator : MonoBehaviour
         var culture = System.Globalization.CultureInfo.InvariantCulture;
         string algorithm = version switch
         {
-            GenerationVersion.UnifiedArchipelago => "unified-archipelago-v1",
+            GenerationVersion.UnifiedArchipelago => "unified-archipelago-v2",
             GenerationVersion.FastNoise => "central-channel-fastnoise-1.1.1-v2",
             _ => "central-channel-v1"
         };
-        return string.Join("|", new[] {
+        string signature = string.Join("|", new[] {
             algorithm,
             profile.SeaLevel.ToString("R", culture),
             profile.MaxHeight.ToString("R", culture),
@@ -222,6 +222,10 @@ public partial class HexWorldGenerator : MonoBehaviour
             profile.StoneHeight.ToString("R", culture),
             ensureSpawnExit.ToString()
         });
+        if (version == GenerationVersion.UnifiedArchipelago)
+            signature += "|" + profile.MinRockGroups.ToString(culture) + "|" +
+                profile.MaxRockGroups.ToString(culture) + "|" + profile.MaxRockGroupSize.ToString(culture);
+        return signature;
     }
 
     public Vector2Int SpawnCell => new Vector2Int(Width / 2, Height / 2);
@@ -392,8 +396,8 @@ public partial class HexWorldGenerator : MonoBehaviour
         FastNoiseLite terrainNoise = null;
         if (generationVersion != GenerationVersion.Legacy)
         {
-            // FastNoiseLite v1.1.1. Авторы: Jordan Peck и участники проекта (MIT).
-            // https://github.com/Auburn/FastNoiseLite/tree/v1.1.1
+
+
             terrainNoise = new FastNoiseLite(safeSeed);
             terrainNoise.SetNoiseType(FastNoiseLite.NoiseType.Perlin);
             terrainNoise.SetFrequency(1f);

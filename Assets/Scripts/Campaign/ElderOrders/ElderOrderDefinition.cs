@@ -6,7 +6,7 @@ public sealed class ElderOrderDefinition : ScriptableObject
 {
     internal enum Resource { Logs, Fish, Boards, Flax, Rope, Canvas, Resin, Stone }
     internal enum Quantity { Fixed, SupperOrderFish, NetsOrderFish, FirewoodOrderLogs, PlanksOrderBoards, SailclothOrderCloth }
-    internal enum Condition { Always, Settled, MillBuilt, FlaxYardBuilt }
+    internal enum Condition { Always, Settled, MillBuilt, FlaxYardBuilt, CanvasAvailable }
     internal enum Supply { None, ForestOrQueuedLogs, ForestOrMillStock }
     internal enum Reward { Worker, None }
     internal enum Delivery { SpendResources, CheckStockOnly }

@@ -30,7 +30,7 @@ public static class VoyageVerification
     public static async Task<string> Run()
     {
         Check(Application.isPlaying && V != null, "Open Main in Play Mode first");
-        Check(!string.IsNullOrEmpty(PathForTest) && PathForTest.Contains("ArchipelagoVoyageVerification"), "Save isolation missing");
+        Check(!string.IsNullOrEmpty(PathForTest) && PathForTest.Contains("CodexVoyageVerification"), "Save isolation missing");
         await Frames();
         V.autosaveSeconds = 3600;
         var w = V.world;

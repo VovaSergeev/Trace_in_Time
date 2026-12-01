@@ -9,19 +9,37 @@ public sealed class GameBalanceConfig : ScriptableObject
     {
         [Header("Постройки и склад")]
         [SerializeField, Tooltip("Брёвна на рыбацкий причал.")] private int portLogs = 8;
-        [SerializeField, Tooltip("Брёвна на рыбацкую верфь.")] private int fisheryWorksLogs = 8;
+        [UnityEngine.Serialization.FormerlySerializedAs("fisheryWorksLogs")]
+        [SerializeField, Tooltip("Доски на рыбацкую верфь.")] private int fisheryWorksBoards = 8;
         [SerializeField, Tooltip("Игровых часов на рыбацкую верфь.")] private int fisheryWorksHours = 2;
         [SerializeField, Tooltip("Минимальная стадия кампании для рыбацкой верфи: 6 — рабочие, 10 — поселение.")] private int fisheryWorksStage = 10;
         [SerializeField, Tooltip("Рабочих часов на бревно при заготовке без постройки.")] private int shoreLoggingHours = 3;
+        [SerializeField, Tooltip("Радиус работы лесорубов от лесопилки в гексах.")] private int millForestRadius = 2;
+        [SerializeField, Tooltip("Рабочих часов одного лесоруба на бревно рядом с лесопилкой.")] private int millLoggingHours = 1;
+        [SerializeField, Tooltip("Всего единиц камня в одной скале.")] private int stonePerDeposit = 24;
+        [SerializeField, Tooltip("Полных циклов добычи до обрушения горного гекса.")] private int quarryBatchesPerRock = 3;
+        [SerializeField, Tooltip("Лён с одного созревшего поля за смену.")] private int flaxPerField = 12;
+        [SerializeField, Tooltip("Лимит улова на острове за день, общий для игрока и работников.")] private int islandFishPerDay = 28;
         [SerializeField, Tooltip("Рабочих часов на улов с берега без постройки.")] private int shoreFishingHours = 3;
         [SerializeField, Tooltip("Рыба за рабочий час на рыбацкой верфи.")] private int fisheryWorksYield = 2;
         [SerializeField, Tooltip("Брёвна на дом.")] private int houseLogs = 4;
-        [SerializeField, Tooltip("Брёвна на лесопилку.")] private int millLogs = 4;
+        [SerializeField, Tooltip("Брёвна на пильню.")] private int millLogs = 4;
+        [SerializeField, Tooltip("Камень на основание пильни.")] private int millStone = 2;
+        [UnityEngine.Serialization.FormerlySerializedAs("loggingCampLogs")]
+        [SerializeField, Tooltip("Доски на здание для рубки леса.")] private int loggingCampBoards = 8;
+        [UnityEngine.Serialization.FormerlySerializedAs("craftWorkshopLogs")]
+        [SerializeField, Tooltip("Доски на мастерскую для ручного изготовления канатов и парусины.")] private int craftWorkshopBoards = 10;
+        [SerializeField, Tooltip("Единицы льна на один канат или парусину.")] private int craftFlaxPerItem = 2;
+        [SerializeField, Tooltip("Канатов за одну партию.")] private int ropeBatch = 3;
+        [SerializeField, Tooltip("Парусины за одну партию.")] private int canvasBatch = 2;
         [SerializeField, Tooltip("Брёвна на дополнительный склад.")] private int warehouseLogs = 6;
         [SerializeField, Tooltip("Доски на льняной двор.")] private int flaxYardBoards = 4;
         [SerializeField, Tooltip("Доски на клетку дощатого настила.")] private int plankPathBoards = 1;
+        [UnityEngine.Serialization.FormerlySerializedAs("quarryBoards")]
         [SerializeField, Tooltip("Брёвна на каменоломню.")] private int quarryLogs = 4;
         [SerializeField, Tooltip("Игровых часов на постройку из каталога.")] private int constructionHours = 2;
+        [SerializeField, Tooltip("Через сколько дней растёт расход рыбы на ужин.")] private int mealIncreaseEveryDays = 3;
+        [SerializeField, Tooltip("Дополнительных порций рыбы на каждую ступень расхода.")] private int mealIncreaseBy = 1;
         [SerializeField, Tooltip("Ёмкость одного склада на каждый вид ресурса.")] private int warehouseCapacity = 24;
 
         [Header("Лес и рыбалка")]
@@ -33,8 +51,9 @@ public sealed class GameBalanceConfig : ScriptableObject
         [SerializeField, Tooltip("Игровых дней до созревания посаженного леса.")] private int forestRegrowthDays = 3;
         [SerializeField, Tooltip("Игровых часов на посадку.")] private int plantForestHours = 1;
         [SerializeField, Tooltip("Секунды работы на улов в старой ветке производства.")] private float legacyCatchSeconds = 18f;
-        [SerializeField, Tooltip("Рыба за улов рабочего до назначения рыбака на причал.")] private int shoreCatchYield = 1;
+        [SerializeField, Tooltip("Рыба за улов рабочего до назначения рыбака на причал.")] private int shoreCatchYield = 2;
         [SerializeField, Tooltip("Рыба за улов рабочего на причале.")] private int portCatchYield = 2;
+        [SerializeField, Tooltip("Рыба за улов рабочего на учебном причале кампании.")] private int campaignPortCatchYield = 4;
         [SerializeField, Tooltip("Рыба за улов после союза с людьми камыша.")] private int alliedCatchYield = 3;
         [SerializeField, Tooltip("Рыба за ручную ловлю.")] private int manualCatchYield = 2;
         [SerializeField, Tooltip("Игровых часов на сеанс ручной ловли.")] private int manualCatchHours = 1;
@@ -73,9 +92,9 @@ public sealed class GameBalanceConfig : ScriptableObject
         [SerializeField, Tooltip("Исходное довольство поселения.")] private int initialHappiness = 75;
         [SerializeField, Tooltip("Порог снижения скорости и выработки.")] private int workHappinessThreshold = 50;
         [SerializeField, Tooltip("Ниже этого довольства житель может уйти.")] private int departureHappinessThreshold = 20;
-        [SerializeField, Tooltip("Множитель скорости работ при низком довольстве.")] private float lowHappinessWorkMultiplier = 0.8f;
-        [SerializeField, Tooltip("Числитель штрафа выработки. Остаток сохраняется между поставками.")] private int lowHappinessYieldNumerator = 4;
-        [SerializeField, Tooltip("Знаменатель штрафа выработки. Не менять у уже начатой кампании.")] private int lowHappinessYieldDenominator = 5;
+        [SerializeField, Tooltip("Множитель скорости работ при низком довольстве.")] private float lowHappinessWorkMultiplier = 1f;
+        [SerializeField, Tooltip("Числитель штрафа выработки. Остаток сохраняется между поставками.")] private int lowHappinessYieldNumerator = 1;
+        [SerializeField, Tooltip("Знаменатель штрафа выработки. Не менять у уже начатой кампании.")] private int lowHappinessYieldDenominator = 2;
         [SerializeField, Tooltip("Прирост довольства за благополучную ночь.")] private int restedHappinessGain = 6;
         [SerializeField, Tooltip("Потеря довольства на жителя без кровати.")] private int missingBedPenalty = 3;
         [SerializeField, Tooltip("Потеря довольства за пропущенный ужин.")] private int missedMealPenalty = 4;
@@ -135,19 +154,33 @@ public sealed class GameBalanceConfig : ScriptableObject
         [SerializeField, Tooltip("Игровых часов на ручной сбор в старом береговом цикле.")] private int forageHours = 1;
 
         internal int PortLogs => portLogs;
-        internal int FisheryWorksLogs => fisheryWorksLogs;
+        internal int FisheryWorksBoards => fisheryWorksBoards;
         internal int FisheryWorksHours => fisheryWorksHours;
         internal int FisheryWorksStage => fisheryWorksStage;
         internal int ShoreLoggingHours => shoreLoggingHours;
+        internal int MillForestRadius => millForestRadius;
+        internal int MillLoggingHours => millLoggingHours;
+        internal int StonePerDeposit => stonePerDeposit;
+        internal int QuarryBatchesPerRock => quarryBatchesPerRock;
+        internal int FlaxPerField => flaxPerField;
+        internal int IslandFishPerDay => islandFishPerDay;
         internal int ShoreFishingHours => shoreFishingHours;
         internal int FisheryWorksYield => fisheryWorksYield;
         internal int HouseLogs => houseLogs;
         internal int MillLogs => millLogs;
+        internal int MillStone => millStone;
+        internal int LoggingCampBoards => loggingCampBoards;
+        internal int CraftWorkshopBoards => craftWorkshopBoards;
+        internal int CraftFlaxPerItem => craftFlaxPerItem;
+        internal int RopeBatch => ropeBatch;
+        internal int CanvasBatch => canvasBatch;
         internal int WarehouseLogs => warehouseLogs;
         internal int FlaxYardBoards => flaxYardBoards;
         internal int PlankPathBoards => plankPathBoards;
         internal int QuarryLogs => quarryLogs;
         internal int ConstructionHours => constructionHours;
+        internal int MealIncreaseEveryDays => mealIncreaseEveryDays;
+        internal int MealIncreaseBy => mealIncreaseBy;
         internal int WarehouseCapacity => warehouseCapacity;
         internal int LogsPerPlot => logsPerPlot;
         internal float SecondsPerPlot => secondsPerPlot;
@@ -159,6 +192,7 @@ public sealed class GameBalanceConfig : ScriptableObject
         internal float LegacyCatchSeconds => legacyCatchSeconds;
         internal int ShoreCatchYield => shoreCatchYield;
         internal int PortCatchYield => portCatchYield;
+        internal int CampaignPortCatchYield => campaignPortCatchYield;
         internal int AlliedCatchYield => alliedCatchYield;
         internal int ManualCatchYield => manualCatchYield;
         internal int ManualCatchHours => manualCatchHours;
@@ -248,19 +282,33 @@ public sealed class GameBalanceConfig : ScriptableObject
         {
             var copy = (Values)MemberwiseClone();
             copy.portLogs = check.AtLeast(portLogs, nameof(portLogs));
-            copy.fisheryWorksLogs = check.AtLeast(fisheryWorksLogs, nameof(fisheryWorksLogs));
+            copy.fisheryWorksBoards = check.AtLeast(fisheryWorksBoards, nameof(fisheryWorksBoards));
             copy.fisheryWorksHours = check.AtLeast(fisheryWorksHours, nameof(fisheryWorksHours), 1);
             copy.fisheryWorksStage = check.Range(fisheryWorksStage, nameof(fisheryWorksStage), 6, 10);
             copy.shoreLoggingHours = check.AtLeast(shoreLoggingHours, nameof(shoreLoggingHours), 1);
+            copy.millForestRadius = check.Range(millForestRadius, nameof(millForestRadius), 1, 5);
+            copy.millLoggingHours = check.AtLeast(millLoggingHours, nameof(millLoggingHours), 1);
+            copy.stonePerDeposit = check.AtLeast(stonePerDeposit, nameof(stonePerDeposit), 1);
+            copy.quarryBatchesPerRock = check.Range(quarryBatchesPerRock, nameof(quarryBatchesPerRock), 1, copy.stonePerDeposit);
+            copy.flaxPerField = check.AtLeast(flaxPerField, nameof(flaxPerField), 1);
+            copy.islandFishPerDay = check.AtLeast(islandFishPerDay, nameof(islandFishPerDay), 1);
             copy.shoreFishingHours = check.AtLeast(shoreFishingHours, nameof(shoreFishingHours), 1);
             copy.fisheryWorksYield = check.AtLeast(fisheryWorksYield, nameof(fisheryWorksYield));
             copy.houseLogs = check.AtLeast(houseLogs, nameof(houseLogs));
             copy.millLogs = check.AtLeast(millLogs, nameof(millLogs));
+            copy.millStone = check.AtLeast(millStone, nameof(millStone));
+            copy.loggingCampBoards = check.AtLeast(loggingCampBoards, nameof(loggingCampBoards));
+            copy.craftWorkshopBoards = check.AtLeast(craftWorkshopBoards, nameof(craftWorkshopBoards));
+            copy.craftFlaxPerItem = check.Range(craftFlaxPerItem, nameof(craftFlaxPerItem), 1, 100);
+            copy.ropeBatch = check.Range(ropeBatch, nameof(ropeBatch), 1, 100);
+            copy.canvasBatch = check.Range(canvasBatch, nameof(canvasBatch), 1, 100);
             copy.warehouseLogs = check.AtLeast(warehouseLogs, nameof(warehouseLogs));
             copy.flaxYardBoards = check.AtLeast(flaxYardBoards, nameof(flaxYardBoards));
             copy.plankPathBoards = check.AtLeast(plankPathBoards, nameof(plankPathBoards));
             copy.quarryLogs = check.AtLeast(quarryLogs, nameof(quarryLogs));
             copy.constructionHours = check.AtLeast(constructionHours, nameof(constructionHours), 1);
+            copy.mealIncreaseEveryDays = check.AtLeast(mealIncreaseEveryDays, nameof(mealIncreaseEveryDays), 1);
+            copy.mealIncreaseBy = check.Range(mealIncreaseBy, nameof(mealIncreaseBy), 0, 10);
             copy.warehouseCapacity = check.AtLeast(warehouseCapacity, nameof(warehouseCapacity));
             copy.logsPerPlot = check.AtLeast(logsPerPlot, nameof(logsPerPlot));
             copy.secondsPerPlot = check.Positive(secondsPerPlot, nameof(secondsPerPlot));
@@ -272,6 +320,7 @@ public sealed class GameBalanceConfig : ScriptableObject
             copy.legacyCatchSeconds = check.Positive(legacyCatchSeconds, nameof(legacyCatchSeconds));
             copy.shoreCatchYield = check.AtLeast(shoreCatchYield, nameof(shoreCatchYield));
             copy.portCatchYield = check.AtLeast(portCatchYield, nameof(portCatchYield));
+            copy.campaignPortCatchYield = check.AtLeast(campaignPortCatchYield, nameof(campaignPortCatchYield));
             copy.alliedCatchYield = check.AtLeast(alliedCatchYield, nameof(alliedCatchYield));
             copy.manualCatchYield = check.AtLeast(manualCatchYield, nameof(manualCatchYield));
             copy.manualCatchHours = check.AtLeast(manualCatchHours, nameof(manualCatchHours), 1);

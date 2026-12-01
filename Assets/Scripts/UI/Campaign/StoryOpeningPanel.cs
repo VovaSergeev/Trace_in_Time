@@ -10,19 +10,59 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
     [SerializeField] private RectTransform card;
     [SerializeField] private Text title, body;
     [SerializeField] private RectTransform prologueRoot;
-    [SerializeField] private Text[] prologuePages;
-    [SerializeField] private RawImage keeperPortrait, elderPortrait;
+    [SerializeField] private TMPro.TextMeshProUGUI[] prologuePages;
+    [SerializeField] private RawImage keeperPortrait, elderPortrait, heroPortrait;
+    [SerializeField, Tooltip("Иллюстрация финальной кат-сцены. Назначьте Texture на объекте в префабе.")]
+    private RawImage expeditionCutsceneArt;
+    [SerializeField] private AspectRatioFitter expeditionCutsceneAspect;
+    [SerializeField] private Text expeditionCutsceneCaption;
+    [SerializeField] private Button expeditionCutsceneClose;
     [SerializeField] private GameObject nightOverlay;
     [SerializeField] private RectTransform dialogueDivider;
     [SerializeField] private Sprite interfaceParchment;
-    [SerializeField] private Text prologueCaption;
+    [SerializeField] private TMPro.TextMeshProUGUI prologueCaption;
     [SerializeField] private RectTransform startMenu;
-    [SerializeField] private Button startCampaign, continueCampaign, newCampaign;
+    [SerializeField] private Button startCampaign, continueCampaign, newCampaign, quitGame;
     RectTransform stockBar, commands, buildDock;
     RectTransform catalogGrid;
     LayoutElement keeperCardSize;
     bool contrastCardButtons;
     Coroutine prologueTimer;
+    [SerializeField, Min(.2f), Tooltip("Сколько секунд держать колёсико для пропуска диалога.")]
+    private float dialogueSkipSeconds = .65f;
+    private UnityAction skipDialogue;
+    private float skipHeldFrom = -1f;
+    private bool skipConsumed;
+
+    internal void AllowDialogueSkip(UnityAction skip) => skipDialogue = skip;
+
+    private void Update()
+    {
+#if ENABLE_INPUT_SYSTEM
+        bool held = UnityEngine.InputSystem.Mouse.current?.middleButton.isPressed == true;
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        bool held = Input.GetMouseButton(2);
+#else
+        bool held = false;
+#endif
+        HandleDialogueSkip(held, Time.unscaledTime);
+    }
+
+    private void HandleDialogueSkip(bool held, float now)
+    {
+        if (!held)
+        {
+            skipHeldFrom = -1f;
+            skipConsumed = false;
+            return;
+        }
+        if (skipDialogue == null || skipConsumed) return;
+        if (skipHeldFrom < 0f) skipHeldFrom = now;
+        if (now - skipHeldFrom < dialogueSkipSeconds) return;
+        skipConsumed = true;
+        skipDialogue();
+    }
+
     sealed class Notice
     {
         public RectTransform rect;
@@ -40,18 +80,9 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
     readonly List<Notice> activeNotices = new List<Notice>();
     readonly Stack<Notice> availableNotices = new();
     readonly Queue<(Camera camera, Vector3 place, string caption, string icon, bool arrival)> pendingNotices = new();
-    [SerializeField] private Sprite parchment, iron;
-    static Texture2D parchmentArt;
-    static Sprite parchmentSprite;
-    static Texture2D ParchmentArt
-    {
-        get
-        {
-            if (parchmentArt == null) parchmentArt = Resources.Load<Texture2D>("HarborIcons/InterfaceParchment");
-            return parchmentArt;
-        }
-    }
-    static readonly Color Ink = new Color32(49,36,32,255);
+    static Sprite stoneButton, buttonParchment;
+    [SerializeField] private Sprite traceFootprint;
+    static readonly Color Ink = new Color32(24,16,12,255);
     static readonly Color LedgerWash = new Color32(110,77,46,29);
     static readonly Color Amber = new Color32(248,195,99,255);
 
@@ -66,16 +97,6 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         image.color = Color.white;
     }
 
-    void SoftPlate(Image image, Color color)
-    {
-        image.sprite = parchment;
-        image.type = Image.Type.Sliced;
-        image.pixelsPerUnitMultiplier = 1;
-        image.color = color;
-    }
-
-
-
     void PlateSkin(Image image)
     {
         image.sprite = interfaceParchment;
@@ -86,18 +107,40 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
 
     internal static bool ApplyParchment(Image image,float edgeScale)
     {
-        if (image == null || ParchmentArt == null) return false;
-        if (parchmentSprite == null)
+        if (image == null) return false;
+        if (buttonParchment == null)
         {
-            var art = ParchmentArt;
-            parchmentSprite = Sprite.Create(art,new Rect(0,0,art.width,art.height),new Vector2(.5f,.5f),100,0,
-                SpriteMeshType.FullRect,new Vector4(art.width * .022f,art.height * .048f,art.width * .022f,art.height * .048f));
+            var art = Resources.Load<Texture2D>("HarborIcons/InterfaceParchment");
+            if (art == null) return false;
+            buttonParchment = Sprite.Create(art, new Rect(0,0,art.width,art.height), new Vector2(.5f,.5f),
+                100, 0, SpriteMeshType.FullRect, new Vector4(art.width * .022f,art.height * .048f,art.width * .022f,art.height * .048f));
         }
-        image.sprite = parchmentSprite;
+        image.sprite = buttonParchment;
         image.type = Image.Type.Sliced;
         image.pixelsPerUnitMultiplier = edgeScale;
         image.color = Color.white;
         return true;
+    }
+
+    static void ApplyHudStone(Image image)
+    {
+        if (stoneButton == null) stoneButton = Resources.Load<Sprite>("HarborIcons/StoneButton");
+        if (stoneButton == null) return;
+        image.sprite = stoneButton;
+        image.type = Image.Type.Sliced;
+        image.pixelsPerUnitMultiplier = 8f;
+        image.color = Color.white;
+    }
+
+    void SkinHudButton(Button button)
+    {
+        SkinActionButton(button, stoneHud);
+        var label = button.GetComponentInChildren<Text>(true);
+        if (label == null) return;
+        label.color = contrastInk;
+        label.resizeTextForBestFit = stoneHud;
+        label.resizeTextMinSize = Mathf.Min(14, label.fontSize);
+        label.resizeTextMaxSize = label.fontSize;
     }
 
     internal static Color ParchmentInk => Ink;
@@ -130,13 +173,15 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         foreach (var slot in blueprints) blueprintByKey.Add(slot.key, slot);
     }
 
-    internal void MainMenu(UnityAction start, UnityAction resume, UnityAction restart)
+    internal void MainMenu(UnityAction start, UnityAction resume, UnityAction restart, UnityAction quit)
     {
+        BindCampaignExit(null);
         Show(string.Empty, string.Empty, true);
         card.gameObject.SetActive(false);
         BindMenuButton(startCampaign, start);
         BindMenuButton(continueCampaign, resume);
         BindMenuButton(newCampaign, restart);
+        BindMenuButton(quitGame, quit);
         startMenu.gameObject.SetActive(true);
     }
 
@@ -161,10 +206,34 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         advance();
     }
 
+    Image worldTintImage;
+    Color worldTint;
+    bool showingNightSummary;
+
+    internal void TintWorld(Color target, float blend)
+    {
+        Color next = Color.Lerp(worldTint, target, blend);
+        if (worldTint == next) return;
+        worldTint = next;
+        ApplyWorldTint();
+    }
+
     public void SetNightOverlay(bool visible)
     {
-        if (nightOverlay != null) nightOverlay.SetActive(visible);
+        showingNightSummary = visible;
+        ApplyWorldTint();
         if (noticeLayer != null) noticeLayer.gameObject.SetActive(!visible);
+    }
+
+    void ApplyWorldTint()
+    {
+        if (nightOverlay == null) return;
+        if (worldTintImage == null) worldTintImage = nightOverlay.GetComponent<Image>();
+        Color tint = showingNightSummary && worldTint.a < .63f
+            ? new Color(.025f,.045f,.11f,.63f) : worldTint;
+        worldTintImage.color = tint;
+        worldTintImage.raycastTarget = showingNightSummary;
+        nightOverlay.SetActive(showingNightSummary || tint.a > .005f);
     }
 
     public void Show(string heading,string message,bool centered,bool contrastActions = false)
@@ -178,11 +247,16 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         ClearRows();
         ClearFixedClocks();
         ClearFixedCardWidgets();
+        skipDialogue = null;
+        skipHeldFrom = -1f;
         prologueRoot.gameObject.SetActive(false);
         prologueRoot.GetComponent<Button>().onClick.RemoveAllListeners();
         stockBar = commands = buildDock = null;
         keeperPortrait.gameObject.SetActive(false);
         elderPortrait.gameObject.SetActive(false);
+        if (heroPortrait != null) heroPortrait.gameObject.SetActive(false);
+        if (expeditionCutsceneClose != null) expeditionCutsceneClose.onClick.RemoveAllListeners();
+        if (expeditionCutsceneArt != null) expeditionCutsceneArt.gameObject.SetActive(false);
         dialogueDivider.gameObject.SetActive(false);
         prologueCaption.transform.parent.gameObject.SetActive(false);
         foreach (var page in prologuePages) page.transform.parent.gameObject.SetActive(false);
@@ -194,22 +268,50 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
             var keeperLayout = card.GetComponent<VerticalLayoutGroup>();
             keeperLayout.padding = new RectOffset(18,18,14,14);
             keeperLayout.childAlignment = TextAnchor.UpperLeft;
-            body.fontSize = 17;
+            body.fontSize = 22;
         }
         card.gameObject.SetActive(true);
         PlateSkin(card.GetComponent<Image>());
         card.anchorMin = card.anchorMax = card.pivot = centered ? new Vector2(.5f,.5f) : new Vector2(0,1);
         card.anchoredPosition = centered ? Vector2.zero : new Vector2(12,-12);
         var bounds = (RectTransform)transform;
-        card.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,Mathf.Min(centered ? 460 : 295, Mathf.Max(220,bounds.rect.width - 24)));
+        card.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,Mathf.Min(centered ? 550 : 366, Mathf.Max(220,bounds.rect.width - 24)));
         title.alignment = centered ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
-        title.fontSize = 23; title.text = heading; body.text = message;
+        title.fontSize = 26; title.text = heading; body.text = message;
+    }
+
+    internal void ExpeditionCutscene(string line, UnityAction close)
+    {
+        Show(string.Empty, line, true, contrastActions: true);
+        if (expeditionCutsceneArt == null || expeditionCutsceneArt.texture == null ||
+            expeditionCutsceneCaption == null || expeditionCutsceneClose == null)
+        {
+            Action("В главное меню", close);
+            return;
+        }
+
+        card.gameObject.SetActive(false);
+        BindCampaignExit(null);
+        for (int i = activeNotices.Count - 1; i >= 0; i--) ReleaseNotice(i);
+        pendingNotices.Clear();
+        var illustration = expeditionCutsceneArt.texture;
+        expeditionCutsceneAspect.aspectRatio = (float)illustration.width / illustration.height;
+        expeditionCutsceneCaption.text = line;
+        BindAction(expeditionCutsceneClose, close);
+        expeditionCutsceneArt.gameObject.SetActive(true);
     }
 
     public void StoryDialogue(string speaker,string line,bool elder = false)
     {
         Show(speaker,line,true,contrastActions: true);
-        float width = Mathf.Min(690,((RectTransform)transform).rect.width - 24);
+        var portrait = speaker == "Герой" && heroPortrait != null && heroPortrait.texture != null
+            ? heroPortrait : elder ? elderPortrait : keeperPortrait;
+        ShowDialoguePortrait(portrait);
+    }
+
+    private void ShowDialoguePortrait(RawImage portrait)
+    {
+        float width = Mathf.Min(800,((RectTransform)transform).rect.width - 24);
         if (width < 460) return;
         card.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,width);
         int portraitWidth = Mathf.RoundToInt(width * .29f);
@@ -218,11 +320,17 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         layout.childAlignment = TextAnchor.MiddleLeft;
         keeperCardSize.minHeight = 310;
         title.alignment = TextAnchor.MiddleLeft;
-        body.fontSize = 19;
+        body.fontSize = 24;
 
-        var portrait = elder ? elderPortrait : keeperPortrait;
+
 
         portrait.rectTransform.anchoredPosition = new Vector2(-(portraitWidth * .5f + 13),0);
+        if (portrait == heroPortrait)
+        {
+            float ratio = (float)portrait.texture.width / portrait.texture.height;
+            float artWidth = Mathf.Min(portraitWidth - 12f, 275f * ratio);
+            portrait.rectTransform.sizeDelta = new Vector2(artWidth, artWidth / ratio);
+        }
         portrait.gameObject.SetActive(true);
 
         dialogueDivider.offsetMin = new Vector2(-portraitWidth-12,22);
@@ -230,7 +338,7 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         dialogueDivider.gameObject.SetActive(true);
     }
 
-    public void PrologueFrame(int index, string caption, float seconds, UnityAction next)
+    public void PrologueFrame(int index, string caption, float seconds, UnityAction next, UnityAction skip)
     {
         Show("", "", true);
         card.gameObject.SetActive(false);
@@ -256,6 +364,7 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
             next();
         }
         advanceButton.onClick.AddListener(Advance);
+        AllowDialogueSkip(skip);
 
         if (isActiveAndEnabled && Application.isPlaying)
             prologueTimer = StartCoroutine(AdvancePrologueAfter(seconds,Advance));
@@ -263,8 +372,10 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
 
 
 
-    public void IslandHud(UnityAction openStocks)
+    public void IslandHud(UnityAction openStocks, bool mainScreen = false)
     {
+        stoneHud = mainScreen;
+        SkinHudButton(openWarehouse);
         stockBar = islandStockPanel;
         card.anchoredPosition = new Vector2(12, stockBar.offsetMin.y - 14);
         commands = islandCommandPanel;
@@ -280,7 +391,8 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
 
     public void MapNotice(Camera camera, Vector3 place, string caption, string icon, bool arrival)
     {
-        if (!isActiveAndEnabled || camera == null) return;
+        if (!isActiveAndEnabled || camera == null ||
+            (expeditionCutsceneArt != null && expeditionCutsceneArt.gameObject.activeSelf)) return;
         var viewport = camera.WorldToViewportPoint(place);
         if (viewport.z <= 0 || viewport.x < 0 || viewport.x > 1 || viewport.y < 0 || viewport.y > 1) return;
 
@@ -356,23 +468,24 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         availableNotices.Push(notice);
     }
 
-    // Sine::out из Godot 4.6. Автор исходной функции: Robert Penner.
-    // Ссылка на источник и уведомления об авторских правах находятся в ThirdPartyNotices/Godot-Easing-LICENSE.txt.
+
+    // Source and copyright notices are in Docs/Godot-Easing-LICENSE.txt.
     static float EaseNoticeScale(float progress, float start, float change)
     {
         return change * Mathf.Sin(progress * (Mathf.PI / 2f)) + start;
     }
 
-    internal void ShowStocks(int wood,int fish,int boards,int resin)
+    internal void ShowStocks(int wood,int fish,int boards,int resin,int stone)
     {
         if (stockBar == null) return;
         SetStock(0, wood);
         SetStock(1, fish);
         SetStock(2, boards);
         SetStock(3, resin);
+        SetStock(4, stone);
     }
 
-    readonly int?[] shownStock = new int?[4];
+    readonly int?[] shownStock = new int?[5];
 
     void SetStock(int index, int value)
     {
@@ -381,12 +494,12 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         stockValues[index].text = value.ToString();
     }
 
-    public void ElderPortrait() => smallElderPortrait.gameObject.SetActive(true);
+    public void ElderPortrait() => ShowDialoguePortrait(elderPortrait);
 
-    public void ShoreDayHud(int day, int hours, int campaignDays, int dailyHours, string dawnCaption, UnityAction confirmEndDay, bool showDawn = true)
+    public void ShoreDayHud(int day, int hours, int campaignDays, int dailyHours, string dawnCaption, UnityAction confirmEndDay, bool showDawn = true, string phase = null)
     {
         shiftClock.GetComponent<Image>().enabled = stockBar == null;
-        shiftTime.text = $"День {day} из {campaignDays}   ·   {hours}/{dailyHours} ч";
+        shiftTime.text = $"День {day} из {campaignDays}   ·   {hours}/{dailyHours} ч" + (phase == null ? "" : $"   ·   {phase}");
         for (int i = 0; i < shiftHourCells.Length; i++)
         {
             var hour = shiftHourCells[i];
@@ -401,10 +514,15 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         }
         shiftClock.gameObject.SetActive(true);
         endShift.gameObject.SetActive(showDawn);
-        if (showDawn) BindCaption(endShiftButton, dawnCaption, confirmEndDay);
+        endShiftButton.gameObject.SetActive(showDawn);
+        if (showDawn)
+        {
+            SkinHudButton(endShiftButton);
+            BindCaption(endShiftButton, dawnCaption, confirmEndDay);
+        }
         if (buildDock != null)
         {
-            float shift = showDawn ? endShift.rect.width + 8f : 0f;
+            float shift = showDawn ? endShift.rect.width + 16f : 0f;
             buildDock.anchoredPosition = endShift.anchoredPosition - Vector2.right * shift;
         }
     }
@@ -431,6 +549,7 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
             Action("Строительство",openCatalog);
             return;
         }
+        SkinHudButton(openConstruction);
         BindAction(openConstruction, openCatalog);
         openConstruction.gameObject.SetActive(true);
         buildDock.gameObject.SetActive(true);
@@ -471,7 +590,7 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         yardSteps.gameObject.SetActive(true);
     }
 
-    public void DockCatalog(UnityAction close, string shipyardName, UnityAction openShipyard)
+    public void DockCatalog(UnityAction close)
     {
         card.anchorMin = card.anchorMax = card.pivot = new Vector2(.5f,0);
         card.anchoredPosition = new Vector2(0,12);
@@ -481,21 +600,22 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
 
         BindAction(closeCatalog, close);
         closeCatalog.gameObject.SetActive(true);
-        if (openShipyard != null)
-        {
-            BindCaption(openYard, shipyardName, openShipyard);
-            openYard.gameObject.SetActive(true);
-        }
         catalogGrid = buildingGrid;
         catalogGrid.gameObject.SetActive(true);
     }
 
-    public Button Blueprint(string name, string icon, int cost, bool boards, bool available, bool lethal, string details, UnityAction select)
+    public Button Blueprint(string name, string icon, int cost, bool boards, bool available, bool lethal, string details, UnityAction select, int stoneCost)
     {
         var slot = blueprintByKey[icon];
         var button = slot.button;
         slot.caption.text = name;
         slot.price.text = cost.ToString();
+        if (slot.stone != null && slot.stonePrice != null)
+        {
+            slot.stonePrice.text = stoneCost.ToString();
+            slot.stone.gameObject.SetActive(stoneCost > 0);
+            slot.stonePrice.gameObject.SetActive(stoneCost > 0);
+        }
         slot.warning.fontSize = lethal ? 12 : 17;
         slot.warning.text = lethal ? "Гибель" : "!";
         slot.warning.gameObject.SetActive(!available || lethal);
@@ -521,14 +641,6 @@ public sealed partial class StoryOpeningPanel : MonoBehaviour
         Hint(EventTriggerType.Select, details);
         Hint(EventTriggerType.Deselect, idleHint);
         button.gameObject.SetActive(true);
-        return button;
-    }
-
-    public Button QuarryFieldAction(UnityAction action)
-    {
-        var button = Action("Выбрать поле",action);
-        Decorate(button,"QuarryArrow");
-        button.GetComponent<LayoutElement>().preferredHeight = 44;
         return button;
     }
 

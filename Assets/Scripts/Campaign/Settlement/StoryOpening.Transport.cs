@@ -7,8 +7,6 @@ using static StoryProgress;
 public sealed partial class StoryOpening
 {
     readonly Dictionary<Shipment, Transform> carriers = new Dictionary<Shipment, Transform>();
-    readonly Dictionary<long, GameObject> trailModels = new Dictionary<long, GameObject>();
-    HashSet<long> trailEdges;
     HashSet<int> plankCells;
     int warehouseCell;
     int WarehouseCapacity => Balance.WarehouseCapacity;
@@ -34,11 +32,10 @@ public sealed partial class StoryOpening
         Shore.shipments ??= new List<Shipment>();
         Shore.trails ??= new List<long>();
         Shore.planks ??= new List<int>();
-        trailEdges = new HashSet<long>(Shore.trails);
         plankCells = new HashSet<int>(Shore.planks);
         foreach (int cell in plankCells) DrawPlanks(cell);
-        foreach (long key in trailEdges) DrawTrail(key);
         foreach (var shipment in Shore.shipments) UpdateCarrier(shipment);
+        RestoreWarehouseStocks();
         routePreview.startWidth = routePreview.endWidth = world.HexSize * .045f;
         routePreview.enabled = false;
         previewDestination = -1;
@@ -76,7 +73,7 @@ public sealed partial class StoryOpening
             && cell + 1 != state.reedSite && cell + 1 != state.oakSite
             && (state.step < ShoreStep.Angler || cell != port) && (state.step < ShoreStep.Settled || cell != home)
             && state.houses?.Contains(cell) != true && state.woodQueue?.Contains(cell) != true
-            && state.extraWarehouses?.Contains(cell) != true && (!state.hasMill || cell != state.millCell);
+            && state.extraWarehouses?.Contains(cell) != true && ExtraBuildingAt(state, cell) == Building.None && cell + 1 != state.loggingCampSitePlusOne && cell + 1 != state.craftWorkshopSitePlusOne && (!state.hasMill || cell != state.millCell);
 
         if (Available(beach)) return beach;
         return distance.Keys.Where(Available)
@@ -92,6 +89,12 @@ public sealed partial class StoryOpening
         if (state.planks != null && !state.planks.All(distance.ContainsKey)) return false;
         if (state.trails != null && !state.trails.All(key => distance.ContainsKey((int)(key >> 32))
             && distance.ContainsKey(unchecked((int)key)) && world.Neighbors((int)(key >> 32)).Contains(unchecked((int)key)))) return false;
+        if (state.warehouseStocks != null &&
+            (state.warehouseStocks.Any(slot => slot == null || slot.amounts?.Length != CargoCount ||
+                slot.amounts.Any(amount => amount < 0) ||
+                slot.cell != state.warehouseSite - 1 && state.extraWarehouses?.Contains(slot.cell) != true) ||
+             state.warehouseStocks.Select(slot => slot.cell).Distinct().Count() != state.warehouseStocks.Count))
+            return false;
         return state.shipments == null || state.shipments.All(s => s != null && s.amount > 0
             && Enum.IsDefined(typeof(Cargo), s.cargo) && s.route != null && s.route.Count >= 1
             && (s.awaitingRoute
@@ -105,7 +108,7 @@ public sealed partial class StoryOpening
     float RoadSpeed(int from, int to)
     {
         if (plankCells.Contains(from) || plankCells.Contains(to)) return Balance.PlankSpeedMultiplier;
-        return trailEdges.Contains(TrailKey(from, to)) ? Balance.TrailSpeedMultiplier : 1f;
+        return 1f;
     }
 
     float TravelTime(int from, int to) =>
@@ -129,29 +132,47 @@ public sealed partial class StoryOpening
             Cargo.Logs => ("Брёвна","Logs"), Cargo.Boards => ("Доски","Boards"),
             Cargo.Fish => ("Рыба","Fish"), Cargo.Flax => ("Лён","Flax"),
             Cargo.Rope => ("Канаты","Rope"), Cargo.Canvas => ("Парусина","Canvas"),
-            Cargo.Stone => ("Камень","Warehouse"), Cargo.Resin => ("Смола","Resin"), _ => ("Груз","Warehouse")
+            Cargo.Stone => ("Камень","Stone"), Cargo.Resin => ("Смола","Resin"), _ => ("Груз","Warehouse")
         };
         SiteNotice(cell,arrival ? $"На склад: +{amount}" : $"{name} +{amount}",icon,arrival);
+    }
+
+    int ForecastWorkerYield(Cargo cargo, int amount)
+    {
+        if (amount <= 0 || !LowWorkerHappiness) return amount;
+        return (Balance.LowHappinessYieldNumerator * amount + DeliveryYieldRemainder((int)cargo)) /
+            Balance.LowHappinessYieldDenominator;
+    }
+
+    bool QueueWorkerBatch(Cargo cargo, int source, int amount)
+    {
+        int promised = ForecastWorkerYield(cargo, amount);
+        if (promised > 0 && QueueDelivery(cargo, source, promised, true) != promised) return false;
+        if (LowWorkerHappiness)
+            SaveYieldRemainder(cargo, amount);
+        return true;
+    }
+
+    void SaveYieldRemainder(Cargo cargo, int amount)
+    {
+        Shore.yieldRemainders ??= new int[Enum.GetValues(typeof(Cargo)).Length];
+        if (Shore.yieldRemainders.Length == 0) Shore.yieldRemainders = new int[Enum.GetValues(typeof(Cargo)).Length];
+        int index = (int)cargo;
+        int scaled = Balance.LowHappinessYieldNumerator * amount + DeliveryYieldRemainder(index);
+        Shore.yieldRemainders[index] = scaled % Balance.LowHappinessYieldDenominator;
     }
 
     bool SendCargo(Cargo cargo, int source, int amount)
     {
         if (amount <= 0) return false;
-        if (Shore.singleTribeLayout && Shore.happiness < Balance.WorkHappinessThreshold)
+        if (Shore.singleTribeLayout && LowWorkerHappiness)
         {
-            if (Shore.yieldRemainders == null || Shore.yieldRemainders.Length == 0)
-                Shore.yieldRemainders = new int[Enum.GetValues(typeof(Cargo)).Length];
-            int index = (int)cargo;
-            int scaled = Balance.LowHappinessYieldNumerator * amount + Shore.yieldRemainders[index];
-            amount = scaled / Balance.LowHappinessYieldDenominator;
-            Shore.yieldRemainders[index] = scaled % Balance.LowHappinessYieldDenominator;
+            int adjusted = ForecastWorkerYield(cargo, amount);
+            SaveYieldRemainder(cargo, amount);
+            amount = adjusted;
             if (amount == 0) return false;
         }
-        if (Shore.singleTribeLayout)
-        {
-            Shore.morningCargo[(int)cargo] += amount;
-            return true;
-        }
+        if (Shore.singleTribeLayout) return QueueDelivery(cargo, source, amount) > 0;
         var route = RouteToWarehouse(source, out _);
         if (route == null && !distance.ContainsKey(source))
             throw new InvalidOperationException("Источник груза вне дорожной сети острова.");
@@ -176,7 +197,7 @@ public sealed partial class StoryOpening
         return true;
     }
 
-    bool TickShipments(float elapsed)
+    bool TickShipments(float elapsed, bool completeStoneAtDawn = false)
     {
         bool deliveredCargo = false;
         for (int i = 0; i < Shore.shipments.Count;)
@@ -190,12 +211,15 @@ public sealed partial class StoryOpening
                 shipment.awaitingRoute = false;
             }
 
-            AdvanceShipment(shipment, elapsed);
+            float travelBudget = completeStoneAtDawn && shipment.cargo == Cargo.Stone ? float.PositiveInfinity : elapsed;
+            AdvanceShipment(shipment, travelBudget);
             var route = shipment.route;
             UpdateCarrier(shipment);
             if (!shipment.AtWarehouse) { i++; continue; }
 
-            int delivered = Unload(shipment.cargo, shipment.amount);
+            int delivered = Shore.singleTribeLayout ? PutIntoWarehouse(shipment.cargo, shipment.amount, route[^1])
+                : Unload(shipment.cargo, shipment.amount);
+            if (Shore.singleTribeLayout) Shore.morningCargo[(int)shipment.cargo] -= delivered;
             CargoNotice(route[route.Count-1],shipment.cargo,delivered,true);
             deliveredCargo |= delivered > 0;
             shipment.amount -= delivered;
@@ -224,7 +248,6 @@ public sealed partial class StoryOpening
             }
 
             remainingTime -= timeToNextCell;
-            MarkTrail(from, to);
             shipment.edge++;
             shipment.walked = 0f;
         }
@@ -246,12 +269,23 @@ public sealed partial class StoryOpening
         }
     }
 
-    bool TrySpendStock(Cargo cargo, int amount)
+    bool TrySpendStock(Cargo cargo, int amount, int site = -1)
     {
         ref int stored = ref StockBalance(cargo);
-        if (amount < 0 || stored < amount)
-            return false;
-
+        if (amount < 0 || stored < amount) return false;
+        if (Shore.singleTribeLayout)
+        {
+            SyncWarehouseTotals();
+            int left = amount;
+            foreach (int cell in WarehousesByDistance(site >= 0 ? site : progress.cell))
+            {
+                var stock = StoreAt(cell).amounts;
+                int taken = Mathf.Min(left, stock[(int)cargo]);
+                stock[(int)cargo] -= taken;
+                left -= taken;
+                if (left == 0) break;
+            }
+        }
         stored -= amount;
         return true;
     }
@@ -259,8 +293,22 @@ public sealed partial class StoryOpening
     int Unload(Cargo cargo, int amount)
     {
         ref int stored = ref StockBalance(cargo);
-        int accepted = Mathf.Min(Mathf.Max(0, amount), Mathf.Max(0, StockLimit - stored));
-        stored += accepted;
+        int accepted = 0;
+        if (Shore.singleTribeLayout)
+        {
+            SyncWarehouseTotals();
+            foreach (int cell in WarehousesByDistance(progress.cell))
+            {
+                int free = WarehouseCapacity - StoreAt(cell).amounts[(int)cargo] - WarehousePending(cell, cargo);
+                accepted += PutIntoWarehouse(cargo, Mathf.Min(amount - accepted, free), cell);
+                if (accepted == amount) break;
+            }
+        }
+        else
+        {
+            accepted = Mathf.Min(Mathf.Max(0, amount), Mathf.Max(0, StockLimit - stored));
+            stored += accepted;
+        }
         if (accepted > 0 && Shore.singleTribeLayout && HoursLeft > 0 && !restoring)
             CurrentDaySummary().gathered[(int)cargo] += accepted;
         return accepted;
@@ -270,55 +318,34 @@ public sealed partial class StoryOpening
     {
         if (!carriers.TryGetValue(shipment, out var person))
         {
-            person = CreateCampaignVisual(carrierModel, "Носильщик", shipment.route[0]) ??
-                Piece("Носильщик", shipment.route[0], PrimitiveType.Capsule, new Color(.83f,.59f,.23f), .20f,.23f);
-            var load = CreateCampaignVisual(cargoModel, "Груз", shipment.route[0]) ??
+            person = CreateCampaignVisual(cargoModel, "Груз", shipment.route[0]) ??
                 Piece("Груз", shipment.route[0], PrimitiveType.Cube,
                 shipment.cargo == Cargo.Fish ? new Color(.40f,.75f,.86f) : new Color(.41f,.23f,.10f), .13f,.14f);
-            load.SetParent(person, true);
-            load.localPosition = carrierModel == null ? new Vector3(0,-.15f,-.72f) : new Vector3(0,.35f,-.15f);
             carriers.Add(shipment, person);
         }
         int next = Mathf.Min(shipment.edge + 1, shipment.route.Count - 1);
         var from = world.CellPosition(shipment.route[shipment.edge]);
         var to = world.CellPosition(shipment.route[next]);
         person.position = Vector3.Lerp(from, to, shipment.walked) +
-            Vector3.up * world.HexSize * (carrierModel == null ? .23f : 0f);
+            Vector3.up * world.HexSize * .07f;
         if (from != to) person.rotation = Quaternion.LookRotation(to - from);
     }
 
-    static long TrailKey(int a, int b) => ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
-
-    void MarkTrail(int from, int to)
+    Quaternion PlankRotation(int cell)
     {
-        long key = TrailKey(from, to);
-        if (!trailEdges.Add(key)) return;
-        Shore.trails.Add(key);
-        DrawTrail(key);
-    }
-
-    void DrawTrail(long key)
-    {
-        int from = (int)(key >> 32), to = unchecked((int)key);
-        Vector3 a = world.CellPosition(from), b = world.CellPosition(to);
-        if (trailModels.TryGetValue(key, out var existing)) Destroy(existing);
-        var trail = CreateCampaignVisual(dirtTrailModel, "Земляная тропа", from) ??
-            Piece("Земляная тропа", from, PrimitiveType.Cube, new Color(.46f,.31f,.18f), .29f,.012f);
-        trail.SetPositionAndRotation((a + b) * .5f + Vector3.up * world.HexSize * .018f, Quaternion.LookRotation(b - a));
-        if (dirtTrailModel == null)
-            trail.localScale = new Vector3(world.HexSize * .29f, world.HexSize * .012f, Vector3.Distance(a,b) + world.HexSize * .16f);
-        trailModels[key] = trail.gameObject;
+        var route = RouteToWarehouse(cell, out _);
+        return route != null && route.Count > 1
+            ? Quaternion.LookRotation(world.CellPosition(route[1]) - world.CellPosition(cell)) : Quaternion.identity;
     }
 
     void DrawPlanks(int cell)
     {
-        var route = RouteToWarehouse(cell, out _);
-        Vector3 forward = route != null && route.Count > 1
-            ? (world.CellPosition(route[1]) - world.CellPosition(cell)).normalized : Vector3.forward;
+        Quaternion rotation = PlankRotation(cell);
+        Vector3 forward = rotation * Vector3.forward;
         var art = CreateCampaignVisual(plankPathModel, "Дощатый настил", cell);
         if (art != null)
         {
-            art.rotation = Quaternion.LookRotation(forward);
+            art.rotation = rotation;
             return;
         }
 
@@ -328,7 +355,7 @@ public sealed partial class StoryOpening
                 ? new Color(.74f,.54f,.33f) : new Color(.62f,.43f,.25f), .40f,.045f);
             plank.localScale = world.HexSize * new Vector3(.40f,.045f,.20f);
             plank.SetPositionAndRotation(world.CellPosition(cell) + world.HexSize * (Vector3.up * .047f + forward * (i * .204f)),
-                Quaternion.LookRotation(forward));
+                rotation);
         }
     }
 
@@ -372,6 +399,6 @@ public sealed partial class StoryOpening
             routePreview.SetPosition(i, world.CellPosition(route[i]) + Vector3.up * world.HexSize * .10f);
             if (i > 0) duration += TravelTime(route[i - 1], route[i]);
         }
-        routeHint = Shore.singleTribeLayout ? "\nПоставка на склад утром" : $"\nДо склада — {duration:0.0} игровых с";
+        routeHint = $"\nДо {WarehouseTitle(route[^1]).ToLowerInvariant()} · {duration:0.0} игровых с";
     }
 }

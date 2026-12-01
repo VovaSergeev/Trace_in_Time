@@ -26,6 +26,7 @@ public sealed partial class StoryOpeningPanel
             closeMapActions.gameObject.SetActive(false);
         }
         if (mapBadge != null) mapBadge.gameObject.SetActive(false);
+        if (scoutTag != null) scoutTag.SetActive(false);
         discoverCell.onClick.RemoveAllListeners();
         scoutCaption.onClick.RemoveAllListeners();
         mapBadge = mapActions = null;
@@ -69,9 +70,6 @@ public sealed partial class StoryOpeningPanel
     public Button MapWorkAction(string label, int hours, bool available, UnityAction work, string resource = null, int amount = 0)
     {
         var slot = TakeAction(mapActions,label,work);
-        var surface = slot.button.image;
-        surface.sprite = iron;
-        surface.type = Image.Type.Sliced;
         var text = slot.caption;
         text.color = available ? workEnabled : workDisabled;
         text.fontSize = 14;
@@ -87,7 +85,7 @@ public sealed partial class StoryOpeningPanel
             slot.gain.gameObject.SetActive(true);
         }
         ApplyHourChip(slot,hours,available);
-        slot.layout.preferredHeight = 42;
+        slot.layout.preferredHeight = 48;
         slot.button.interactable = available;
         return slot.button;
     }
@@ -127,42 +125,49 @@ public sealed partial class StoryOpeningPanel
 
     public void CrewHud(long free, int residents, UnityAction open)
     {
-        var slot = TakeAction(commands != null ? commands : card,$"Свободно {free}/{residents}",open);
-        slot.layout.preferredWidth = commands == null ? 173 :
-            Mathf.Max(200,slot.caption.preferredWidth + 62);
-        for (int i=0; i<Mathf.Min(residents,slot.residents.Length); i++)
+        var slot = TakeAction(commands != null ? commands : card,$"Свободно: {free}",open);
+        slot.layout.preferredWidth = Mathf.Max(226, slot.caption.preferredWidth + 106);
+        for (int i = 0; i < Mathf.Min(3, slot.residents.Length); i++)
         {
             var face = slot.residents[i];
-            face.color = i < free ? workerFree : workerBusy;
+            var rect = face.rectTransform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0, .5f);
+            rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = new Vector2(29 + i * 21, 0);
+            rect.sizeDelta = new Vector2(19, 22);
+            face.color = i < free ? workerFree : i < residents ? workerBusy : new Color(1f,1f,1f,.3f);
             face.gameObject.SetActive(true);
         }
         var text = slot.caption;
         text.alignment = TextAnchor.MiddleRight;
-        text.rectTransform.offsetMin = new Vector2(49,0);
-        text.rectTransform.offsetMax = new Vector2(-6,0);
+        text.rectTransform.offsetMin = new Vector2(89, stoneHud ? 4 : 0);
+        text.rectTransform.offsetMax = new Vector2(stoneHud ? -15 : -6, stoneHud ? -4 : 0);
     }
 
     public bool HasMapActions => mapActions != null;
+    internal bool HasScoutBadge => scoutTag != null && scoutTag.activeInHierarchy;
     internal bool IsMapWorkInProgress => mapActions != null && busyHud != null;
     [SerializeField] private Sprite[] crewPortraits;
 
-    public void MapCrewRow(int count, long free, string resource, int? forecast, bool canRemove, bool canAdd, UnityAction remove, UnityAction add)
+    public void MapCrewRow(int count, long free, string resource, int? forecast, bool canRemove, bool canAdd, UnityAction remove, UnityAction add, string crewNote)
     {
         int visible = Mathf.Min(count,3);
         for (int i=0; i<crewRow.tokens.Length; i++)
         {
             var token = crewRow.tokens[i];
             bool invite = i == visible;
-            token.gameObject.SetActive(i <= visible);
+            token.gameObject.SetActive(i < visible || invite && canAdd);
             if (i > visible) continue;
-            token.image.sprite = crewPortraits[invite ? 3 : i];
+            crewRow.portraits[i].sprite = crewPortraits[invite ? 3 : i];
             token.interactable = invite ? canAdd : canRemove;
             BindAction(token,invite ? add : remove);
         }
 
-        crewRow.hint.text = count > 3 ? $"В артели {count} · свободно {free}" :
-            free == 0 ? (count == 0 ? "Нет свободных жителей" : "Портрет — отозвать") :
-            count == 0 ? "Позвать жителя на работу" : "Отозвать / позвать";
+        bool showNote = !string.IsNullOrEmpty(crewNote);
+        crewRow.root.GetComponent<LayoutElement>().preferredHeight = showNote ? 100 : 80;
+        crewRow.hint.rectTransform.anchoredPosition = new Vector2(0, showNote ? -31 : -23);
+        crewRow.hint.rectTransform.sizeDelta = new Vector2(207, showNote ? 34 : 20);
+        crewRow.hint.text = $"Назначено: {count} · Свободно: {free}" + (showNote ? $"\n{crewNote}" : "");
         if (forecast.HasValue) crewRow.forecast.text = $"{resource} · ≈{forecast.Value} к рассвету";
         crewRow.root.SetAsLastSibling();
         crewRow.root.gameObject.SetActive(true);

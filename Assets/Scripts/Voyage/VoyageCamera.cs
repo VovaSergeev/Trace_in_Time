@@ -43,7 +43,16 @@ public class VoyageCamera : MonoBehaviour
     private float openingShoreHalfWidth = 6.25f;
     [SerializeField, Range(25f, 55f), Tooltip("Наклон камеры при первом взгляде на берег.")]
     private float openingShorePitch = 35f;
-    private float shoreMinZoom, shoreMaxZoom;
+    private float shoreMinZoom, shoreHexSize;
+
+    private float ShoreZoomLimit(Bounds bounds, Vector3 right, Vector3 up)
+    {
+        Vector3 half = bounds.extents;
+        float width = Mathf.Abs(right.x) * half.x + Mathf.Abs(right.y) * half.y + Mathf.Abs(right.z) * half.z;
+        float height = Mathf.Abs(up.x) * half.x + Mathf.Abs(up.y) * half.y + Mathf.Abs(up.z) * half.z;
+        float padding = shoreHexSize * 1.35f;
+        return Mathf.Max(shoreMinZoom, (width + padding) / Mathf.Max(.1f, view.aspect), height + padding);
+    }
     private float? lastShoreZoom;
 
     public void FrameShore(Bounds bounds, Vector3 center, Vector3 inland, float hexSize, bool opening = false)
@@ -51,11 +60,10 @@ public class VoyageCamera : MonoBehaviour
         bool enteringShore = !shoreBounds.HasValue;
         shoreBounds = bounds;
         shoreMinZoom = 1.95f * hexSize;
-        shoreMaxZoom = Mathf.Max(bounds.size.x, bounds.size.z) * .7f;
+        shoreHexSize = hexSize;
         view.orthographic = true;
         float halfWidth = opening ? openingShoreHalfWidth : ShoreFrameHalfWidthInHexRadii;
         float startZoom = halfWidth * hexSize / Mathf.Clamp(view.aspect, 1.35f, 2.4f);
-        if (enteringShore) ChangeScale(Mathf.Clamp(lastShoreZoom ?? startZoom, shoreMinZoom, shoreMaxZoom));
 
         inland.y = 0;
         if (opening)
@@ -65,6 +73,12 @@ public class VoyageCamera : MonoBehaviour
         }
         else offset = (-inland.normalized * .67f + Vector3.up * .74f) * (32f * hexSize);
         FocusAt(center);
+        if (enteringShore)
+        {
+            var rotation = Quaternion.LookRotation(-offset);
+            ChangeScale(Mathf.Clamp(lastShoreZoom ?? startZoom, shoreMinZoom,
+                ShoreZoomLimit(bounds, rotation * Vector3.right, rotation * Vector3.up)));
+        }
     }
 
     public void LeaveShoreFrame()
@@ -298,10 +312,12 @@ public class VoyageCamera : MonoBehaviour
         if (view.orthographic && !overUI && scroll != 0f)
         {
             bool shore = shoreBounds.HasValue;
+            float limit = shore ? ShoreZoomLimit(shoreBounds.Value, transform.right, transform.up) : sailingZoomLimit ?? maxZoom;
             float oldSize = view.orthographicSize;
-            float next = Mathf.Clamp(oldSize * Mathf.Exp(-scroll * .12f),
-                shore ? shoreMinZoom : minZoom, shore ? shoreMaxZoom : (sailingZoomLimit ?? maxZoom));
-            if (shore && IsFree && hasMouse && next != oldSize)
+            float next = Mathf.Clamp(oldSize * Mathf.Exp(-scroll * .12f), shore ? shoreMinZoom : minZoom, limit);
+            if (shore && IsFree && scroll < 0f && next >= limit)
+                FocusAt(shoreBounds.Value.center);
+            else if (shore && IsFree && hasMouse && next != oldSize)
             {
                 var ground = new Plane(Vector3.up,freeFocus);
                 var ray = view.ScreenPointToRay(mouse);
@@ -346,8 +362,8 @@ public class VoyageCamera : MonoBehaviour
 
     private void ApplyPose(float elapsed, bool instant = false)
     {
-        // Раздел Interpolation, участники Godot Engine (CC BY 3.0). Пример GDScript адаптирован для Unity C#.
-        // https://docs.godotengine.org/en/4.6/tutorials/math/interpolation.html
+
+
         // https://creativecommons.org/licenses/by/3.0/
         float followWeight = instant ? 1f : 1f - Mathf.Exp(-followSpeed * elapsed);
         if (transitionZoom is float zoom)

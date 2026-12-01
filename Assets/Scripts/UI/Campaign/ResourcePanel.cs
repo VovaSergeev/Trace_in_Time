@@ -9,8 +9,8 @@ public class ResourcePanel : MonoBehaviour
 {
     public enum ResourceType
     {
-        Amount,  
-        Unique   
+        Amount,
+        Unique
     }
 
     [Serializable]

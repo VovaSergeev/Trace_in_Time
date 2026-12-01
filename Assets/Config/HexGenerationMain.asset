@@ -21,6 +21,9 @@ MonoBehaviour:
     maxIslandRadius: 25
     islandStrength: 1.49
     islandIrregularity: 1.01
+    minRockGroups: 4
+    maxRockGroups: 5
+    maxRockGroupSize: 5
     seaLevel: 0.247
     maxHeight: 2.5
     waterHeight: -0.22

@@ -22,6 +22,7 @@ Shader "Archipelago/PaintedTerrain"
             sampler2D _MainTex;
             fixed4 _Color, _MapTint;
             float _Motion, _WaterPatternScale, _PaintStrength;
+            float4 _VillageFireGlow;
             struct appdata { float4 vertex:POSITION; float2 uv:TEXCOORD0; };
             struct v2f { float4 position:SV_POSITION; float2 uv:TEXCOORD0; float2 world:TEXCOORD1; };
             v2f vert(appdata v)
@@ -29,7 +30,7 @@ Shader "Archipelago/PaintedTerrain"
                 v2f o;
                 o.position = UnityObjectToClipPos(v.vertex);
                 o.world = mul(unity_ObjectToWorld, v.vertex).xz;
-                // Rotate the point-top painting onto the flat-top terrain hex.
+
                 float2 p = (v.uv - 0.5) * 0.97;
                 o.uv = float2(-p.y / 0.8660254, p.x) + 0.5;
                 return o;
@@ -37,7 +38,7 @@ Shader "Archipelago/PaintedTerrain"
             float2 WaterOffset(float2 world)
             {
                 const float2 period = float2(3, 1.7320508);
-                // Two staggered rows give the nearest flat-top hex center on the sea plane.
+
                 float2 a = (frac(world / period + .5) - .5) * period;
                 float2 b = (frac(world / period) - .5) * period;
                 return dot(a, a) < dot(b, b) ? a : b;
@@ -62,7 +63,8 @@ Shader "Archipelago/PaintedTerrain"
                     fixed3 sea = lerp(_Color.rgb, water.rgb, water.a);
                     color = lerp(color, sea, _Motion);
                 }
-                return fixed4(color * _MapTint.rgb, 1);
+                float glow = (1 - smoothstep(0, max(.001, _VillageFireGlow.z), distance(i.world, _VillageFireGlow.xy))) * _VillageFireGlow.w;
+                return fixed4(saturate(color * _MapTint.rgb + fixed3(.45,.19,.045) * glow), 1);
             }
             ENDCG
         }

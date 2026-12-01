@@ -9,7 +9,7 @@ public sealed partial class StoryOpening
     HashSet<int> inlandVillageCells;
     HashSet<int> explored, homeIsland;
     readonly Dictionary<int,List<GameObject>> hiddenLandmarks = new Dictionary<int,List<GameObject>>();
-    int tutorialScoutCell = -1;
+    int tutorialScoutCell = -1, scoutBadgeCell = -1;
     int ExplorationHours => Balance.ScoutHours;
     float ExplorationDelay => Balance.ScoutDelay;
     [SerializeField] private MeshFilter selectionBoundary;
@@ -44,6 +44,13 @@ public sealed partial class StoryOpening
             ExploreArea(keeper);
             int approach = world.Neighbors(grove).Where(distance.ContainsKey).OrderBy(c => distance[c]).First();
             ExploreArea(approach);
+            saveAfterRestore = true;
+        }
+        var opened = new HashSet<int>(explored);
+        world.IncludeSmallFogPockets(opened, world.IslandId(beach), explored.Contains);
+        if (opened.Count != explored.Count)
+        {
+            AddExplored(opened);
             saveAfterRestore = true;
         }
         RefreshExploration();
@@ -81,12 +88,13 @@ public sealed partial class StoryOpening
         .OrderBy(c => (world.CellPosition(c) - world.CellPosition(goal)).sqrMagnitude).ThenBy(c => c).DefaultIfEmpty(-1).First();
 
     bool CanScout(int cell) => Frontier(cell) && plannedBuilding == Building.None &&
-        Shore.keeperBriefed && (!ShoreTutorialActive || cell == tutorialScoutCell);
+        Shore.keeperBriefed && (!TeachingShore || cell == tutorialScoutCell);
 
     bool OpenUnexplored(int cell)
     {
         if (IsExplored(cell)) return false;
-        if (!CanScout(cell)) return true;
+        if (!CanScout(cell) || RevealFreeScoutPocket(cell)) return true;
+        scoutBadgeCell = cell;
         inPersonalMenu = true;
         worldClick.Cancel();
         modal = false;
@@ -95,7 +103,22 @@ public sealed partial class StoryOpening
         return true;
     }
 
-    void DrawSelectionBoundary(HashSet<int> cells)
+    bool RevealFreeScoutPocket(int cell)
+    {
+        var pocket = new HashSet<int>(world.Neighbors(cell).Where(IsExplored));
+        world.IncludeSmallFogPockets(pocket, world.IslandId(cell), explored.Contains);
+        if (!pocket.Contains(cell)) return false;
+
+        AddExplored(pocket);
+        RefreshExploration();
+        Save();
+        ShowShore();
+        return true;
+    }
+
+    void DrawSelectionBoundary(HashSet<int> cells) => DrawBoundary(cells, new Color(.99f, .72f, .28f));
+
+    void DrawBoundary(HashSet<int> cells, Color color, HashSet<int> occupied = null)
     {
         if (boundaryMesh == null)
         {
@@ -112,34 +135,8 @@ public sealed partial class StoryOpening
         var worldToBoundary = selectionBoundary.transform.worldToLocalMatrix;
         float height = world.LandSurfaceHeight + .08f * world.HexSize;
         float halfWidth = .0175f * world.HexSize;
-        var color = new Color(.99f, .72f, .28f);
-        foreach (int cell in cells)
-        {
-            int column = cell % world.Width;
-            int row = cell / world.Width;
-            Vector3 center = world.CellPosition(cell);
-            center.y = height;
-            for (int edge = 0; edge < HexGridLayout.CornerCount; edge++)
-            {
-                int next = (edge + 1) % HexGridLayout.CornerCount;
-                Vector3 a = layout.CornerPosition(layout.CornerKey(column, row, edge), height);
-                Vector3 b = layout.CornerPosition(layout.CornerKey(column, row, next), height);
-                if (world.TryGetCell(a + b - center, out int neighbor) && cells.Contains(neighbor)) continue;
-
-                Vector3 offset = Vector3.Cross(Vector3.up, b - a).normalized * halfWidth;
-                int start = boundaryVertices.Count;
-                AddVertex(a - offset);
-                AddVertex(a + offset);
-                AddVertex(b + offset);
-                AddVertex(b - offset);
-                boundaryTriangles.Add(start);
-                boundaryTriangles.Add(start + 3);
-                boundaryTriangles.Add(start + 1);
-                boundaryTriangles.Add(start + 1);
-                boundaryTriangles.Add(start + 3);
-                boundaryTriangles.Add(start + 2);
-            }
-        }
+        AddOutline(cells, color);
+        if (occupied != null) AddOutline(occupied, new Color(.91f,.65f,.26f));
 
         boundaryMesh.Clear();
         boundaryMesh.SetVertices(boundaryVertices);
@@ -148,16 +145,57 @@ public sealed partial class StoryOpening
         selectionBoundary.gameObject.SetActive(boundaryVertices.Count > 0);
         panel.SetSelectionBoundary(selectionBoundary.gameObject);
 
-        void AddVertex(Vector3 point)
+        void AddOutline(HashSet<int> area, Color tint)
+        {
+            foreach (int cell in area)
+            {
+                int column = cell % world.Width;
+                int row = cell / world.Width;
+                Vector3 center = world.CellPosition(cell);
+                center.y = height;
+                for (int edge = 0; edge < HexGridLayout.CornerCount; edge++)
+                {
+                    int next = (edge + 1) % HexGridLayout.CornerCount;
+                    Vector3 a = layout.CornerPosition(layout.CornerKey(column, row, edge), height);
+                    Vector3 b = layout.CornerPosition(layout.CornerKey(column, row, next), height);
+                    if (world.TryGetCell(a + b - center, out int neighbor) && area.Contains(neighbor)) continue;
+
+                    Vector3 offset = Vector3.Cross(Vector3.up, b - a).normalized * halfWidth;
+                    int start = boundaryVertices.Count;
+                    AddVertex(a - offset, tint);
+                    AddVertex(a + offset, tint);
+                    AddVertex(b + offset, tint);
+                    AddVertex(b - offset, tint);
+                    boundaryTriangles.Add(start);
+                    boundaryTriangles.Add(start + 3);
+                    boundaryTriangles.Add(start + 1);
+                    boundaryTriangles.Add(start + 1);
+                    boundaryTriangles.Add(start + 3);
+                    boundaryTriangles.Add(start + 2);
+                }
+            }
+        }
+
+        void AddVertex(Vector3 point, Color tint)
         {
             boundaryVertices.Add(worldToBoundary.MultiplyPoint3x4(point));
-            boundaryColors.Add(color);
+            boundaryColors.Add(tint);
         }
     }
 
+    bool scouting;
+
     IEnumerator Scout(int cell)
     {
-        if (!CanScout(cell)) yield break;
+        if (scouting) yield break;
+        if (IsExplored(cell))
+        {
+            scoutBadgeCell = -1;
+            panel.ClearMapSelection();
+            yield break;
+        }
+        if (!CanScout(cell) || RevealFreeScoutPocket(cell) || HoursLeft < ExplorationHours) yield break;
+        scouting = true;
         modal = true;
         panel.StartMapProgress();
         cameraRig?.FocusAt(world.CellPosition(cell));
@@ -170,7 +208,9 @@ public sealed partial class StoryOpening
         }
 
         panel.MapProgress(1f);
+        scouting = false;
         var discoveries = ExplorationArea(cell);
+        world.IncludeSmallFogPockets(discoveries, world.IslandId(cell), explored.Contains);
         discoveries.ExceptWith(explored);
         SpendHours(ExplorationHours, () =>
         {
@@ -211,17 +251,29 @@ public sealed partial class StoryOpening
         if (Shore.singleTribeLayout && (IsExplored(village) || progress.repairAccepted))
         {
             var yardApproach = ExplorationArea(tribalShipyard);
+            if (Shore.villageDistrict && IsExplored(village))
+            {
+                yardApproach.Add(villageFire);
+                yardApproach.Add(villageMarket);
+                yardApproach.UnionWith(villageHomeCells);
+            }
             if (yardApproach.Any(cell => !IsExplored(cell)))
             {
+                world.IncludeSmallFogPockets(yardApproach, world.IslandId(tribalShipyard), explored.Contains);
                 AddExplored(yardApproach);
                 if (restoring) saveAfterRestore = true;
             }
+        }
+        if (scoutBadgeCell >= 0 && IsExplored(scoutBadgeCell))
+        {
+            scoutBadgeCell = -1;
+            if (panel.HasScoutBadge) panel.ClearMapSelection();
         }
         voyage.RevealLand(explored);
         foreach (var pair in hiddenLandmarks)
             foreach (var item in pair.Value)
             {
-                if (item == null || item.name == "Дым над деревней" || item == firstCutter.gameObject || item == secondCutter.gameObject) continue;
+                if (item == null || item.name == "Дым над деревней") continue;
                 foreach (var renderer in item.GetComponentsInChildren<Renderer>(true))
                     renderer.forceRenderingOff = !IsExplored(pair.Key);
             }

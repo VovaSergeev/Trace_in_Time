@@ -1,0 +1,13 @@
+Model Information:
+* title:	Beach House (lowpoly)
+* source:	https://sketchfab.com/3d-models/beach-house-lowpoly-b609aeaeaea9430bb930371c37da800a
+* author:	RasenDan (https://sketchfab.com/RasenDan)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Beach House (lowpoly)" (https://sketchfab.com/3d-models/beach-house-lowpoly-b609aeaeaea9430bb930371c37da800a) by RasenDan (https://sketchfab.com/RasenDan) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Project changes: converted to FBX, adjusted the pivot and assigned Unity materials.

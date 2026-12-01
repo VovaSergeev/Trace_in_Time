@@ -13,21 +13,35 @@ MonoBehaviour:
   m_Name: GameBalance
   m_EditorClassIdentifier: 
   settings:
-    portLogs: 8
-    fisheryWorksLogs: 8
+    portLogs: 17
+    fisheryWorksBoards: 19
     fisheryWorksHours: 2
     fisheryWorksStage: 10
     shoreLoggingHours: 3
+    millForestRadius: 2
+    millLoggingHours: 1
+    stonePerDeposit: 14
+    quarryBatchesPerRock: 3
+    flaxPerField: 16
+    islandFishPerDay: 20
     shoreFishingHours: 3
     fisheryWorksYield: 2
-    houseLogs: 4
-    millLogs: 4
-    warehouseLogs: 6
-    flaxYardBoards: 4
-    plankPathBoards: 1
-    quarryLogs: 4
+    houseLogs: 12
+    millLogs: 15
+    millStone: 2
+    loggingCampBoards: 12
+    craftWorkshopBoards: 14
+    craftFlaxPerItem: 2
+    ropeBatch: 3
+    canvasBatch: 2
+    warehouseLogs: 18
+    flaxYardBoards: 10
+    plankPathBoards: 2
+    quarryLogs: 12
     constructionHours: 2
-    warehouseCapacity: 24
+    mealIncreaseEveryDays: 3
+    mealIncreaseBy: 1
+    warehouseCapacity: 64
     logsPerPlot: 12
     secondsPerPlot: 120
     firstPlotWork: 120
@@ -36,20 +50,21 @@ MonoBehaviour:
     forestRegrowthDays: 3
     plantForestHours: 1
     legacyCatchSeconds: 18
-    shoreCatchYield: 1
+    shoreCatchYield: 2
     portCatchYield: 2
+    campaignPortCatchYield: 4
     alliedCatchYield: 3
     manualCatchYield: 2
     manualCatchHours: 1
-    millInputLogs: 2
-    millOutputBoards: 2
+    millInputLogs: 3
+    millOutputBoards: 3
     alliedMillBoards: 3
     millCycleSeconds: 18
     futureSawMultiplier: 2
     flaxCycleSeconds: 8
-    flaxPerBatch: 2
+    flaxPerBatch: 1
     resinCycleSeconds: 8
-    resinPerSite: 8
+    resinPerSite: 6
     manualResinLimit: 2
     quarryWorkPerStone: 18
     carrySpeed: 3.5
@@ -68,9 +83,9 @@ MonoBehaviour:
     initialHappiness: 75
     workHappinessThreshold: 50
     departureHappinessThreshold: 20
-    lowHappinessWorkMultiplier: 0.8
-    lowHappinessYieldNumerator: 4
-    lowHappinessYieldDenominator: 5
+    lowHappinessWorkMultiplier: 1
+    lowHappinessYieldNumerator: 1
+    lowHappinessYieldDenominator: 2
     restedHappinessGain: 6
     missingBedPenalty: 3
     missedMealPenalty: 4

@@ -8,6 +8,7 @@ public class HexNatureLayer : MonoBehaviour
 {
     public GameObject[] forestModels = new GameObject[0];
     public GameObject mountainModel;
+    [SerializeField, Tooltip("Ширина модели скалы относительно размера гекса.")] private float mountainFootprint = 1.95f;
     [Header("2.5D forest")]
     public bool useForestSprites;
     public Texture2D[] forestSprites = new Texture2D[0];
@@ -322,7 +323,7 @@ public class HexNatureLayer : MonoBehaviour
                     float spread = mountain ? 0 : world.HexSize * (variant.isSprite ? 0.04f : 0.32f);
                     Vector3 position = world.CellPosition(cell) + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * spread;
                     float variation = 0.85f + ((hash >> 16) % 100) * 0.003f;
-                    float desiredWidth = world.HexSize * (mountain ? 1.95f : 1.05f) * variation;
+                    float desiredWidth = world.HexSize * (mountain ? mountainFootprint : 1.05f) * variation;
                     float desiredHeight = world.HexSize * (mountain ? 2.1f : 1.7f) * variation;
                     float scale = Mathf.Min(desiredWidth / Mathf.Max(.001f, Mathf.Max(variant.bounds.size.x, variant.bounds.size.z)),
                         desiredHeight / Mathf.Max(0.001f, variant.bounds.size.y));

@@ -158,7 +158,8 @@ public class IslandSettlement : MonoBehaviour
         {
             ClearHover();
             if (clicked)
-                Message = World.IsLand(cell) ? "Этот остров нужно посетить на корабле" : "Для плавания нажмите «К кораблю»";
+                Message = !World.IsLand(cell) ? "Для плавания нажмите «К кораблю»"
+                    : voyage.CanLandOn(cell) ? "Этот остров нужно посетить на корабле" : LandingUnavailable;
             return;
         }
         ShowHover(cell);
@@ -189,7 +190,11 @@ public class IslandSettlement : MonoBehaviour
         if (!World.IsLand(cell))
         {
             if (IsAshore) Message = "Для плавания нажмите «К кораблю»";
-            else { pendingLand = -1; voyage.SailTo(cell); }
+            else
+            {
+                pendingLand = -1;
+                if (voyage.SailTo(cell)) Message = "Корабль идёт по курсу";
+            }
             return;
         }
         if (!IsAshore) RequestLanding(cell);
@@ -200,6 +205,11 @@ public class IslandSettlement : MonoBehaviour
     {
         EnsureRuntime();
         if (IsAshore || !World.IsLand(target)) return false;
+        if (!voyage.CanLandOn(target))
+        {
+            Message = LandingUnavailable;
+            return false;
+        }
         int targetId = World.IslandId(target);
         IEnumerable<int> coastCells = targetId >= 0 ? World.Islands[targetId].Coast : World.LandRegion(target);
         int[] distances = new int[World.Width * World.Height];
@@ -232,10 +242,18 @@ public class IslandSettlement : MonoBehaviour
         return true;
     }
     private const string LandingMessage = "Корабль идёт к берегу. Затем откроется управление островом";
+    private const string LandingUnavailable = "Высадка на этот остров недоступна в демо";
 
     public void StartTransitionToIsland(int cell)
     {
         if (inTransition || IsAshore || voyage.IsSailing || !World.IsLand(cell)) return;
+        if (!voyage.CanLandOn(cell))
+        {
+            pendingLand = -1;
+            Message = LandingUnavailable;
+            return;
+        }
+
         if (!System.Linq.Enumerable.Contains(World.Neighbors(cell), voyage.CurrentCell)) return;
         Disembark(cell);
     }
@@ -457,9 +475,10 @@ public class IslandSettlement : MonoBehaviour
             foreach (var item in state.buildings) cleared.Add(item.cell);
             Nature.SetCleared(cleared);
         }
-        shoreCell = state.shoreCell; dockCell = state.dockCell; pendingLand = state.pendingLand;
+        dockCell = state.dockCell;
+        pendingLand = state.pendingLand >= 0 && voyage.CanLandOn(state.pendingLand) ? state.pendingLand : -1;
         if (pendingLand >= 0) Message = LandingMessage;
-        if (state.islandCell >= 0)
+        if (state.islandCell >= 0 && voyage.CanLandOn(state.islandCell))
         {
             Disembark(state.shoreCell);
             islandCell = state.islandCell;

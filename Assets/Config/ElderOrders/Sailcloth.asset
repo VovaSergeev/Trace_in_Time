@@ -19,7 +19,7 @@ MonoBehaviour:
   - resource: 5
     amount: 1
     quantitySource: 5
-  appearance: 3
+  appearance: 4
   additionalSupply: 0
   reward: 0
   delivery: 0

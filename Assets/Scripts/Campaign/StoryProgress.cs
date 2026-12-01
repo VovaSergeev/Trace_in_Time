@@ -61,6 +61,32 @@ internal sealed class StoryProgress
     }
 
     [Serializable]
+    internal struct PlacedFacility
+    {
+        public int cell, kind;
+    }
+
+    [Serializable]
+    internal struct ForestCut
+    {
+        public int cell;
+        public float fraction;
+    }
+
+    [Serializable]
+    internal struct SiteExtraction
+    {
+        public int cell, taken;
+    }
+
+    [Serializable]
+    internal sealed class MillShift
+    {
+        public int cell, workers;
+        public float seconds;
+    }
+
+    [Serializable]
     internal sealed class ShoreState
     {
         public ShoreStep step;
@@ -80,6 +106,8 @@ internal sealed class StoryProgress
         public int reedSite, oakSite;
         public int lastReedSupplyDay, lastOakSupplyDay;
         public int warehouseSite, flaxSite, flaxWorkers, flax, rope, canvas;
+        public List<WarehouseStock> warehouseStocks;
+        public List<TraceCharge> traceCharges;
         public float flaxSeconds, resinSeconds;
         public int resin, yardStage;
         public float activeCampaignSeconds;
@@ -90,7 +118,7 @@ internal sealed class StoryProgress
         public List<long> trails;
         public List<int> planks, extraWarehouses;
 
-        public int portSitePlusOne, firstHouseSitePlusOne;
+        public int portSitePlusOne, firstHouseSitePlusOne, loggingCampSitePlusOne, craftWorkshopSitePlusOne;
         public int fisheryWorksSitePlusOne;
         public float work, fishSeconds, daySeconds;
         public int speed = 1;
@@ -100,7 +128,15 @@ internal sealed class StoryProgress
         public int loggers, anglers, sawyers;
         public int millCell;
         public float millSeconds;
+        public List<MillShift> millShifts;
         public float cuttingSeconds;
+        public List<SiteExtraction> manualWood, stoneDeposits, loggingAssignments;
+        public List<PlacedFacility> facilities;
+        public List<ForestCut> forestCuts;
+        public int fishCaughtToday;
+        public bool siteAssignmentsInitialized;
+        public List<int> flaxAssignments, quarryAssignments, ripeFlax;
+        public List<ForestCut> quarryWork;
 
         public bool quarryBuilt;
         public bool generatedWithCliffs, spreadResources, villageDistrict;
@@ -115,9 +151,10 @@ internal sealed class StoryProgress
         public float quarrySeconds;
         public bool expeditionStarted;
         public bool expeditionReached;
+        public bool expeditionFinaleSeen;
         public int families, missedMeals;
         public int questRecruits, waitingRecruits, offerDay, completedQuestDay;
-        public int dailyOrder;  
+        public int dailyOrder;
         public bool orderAccepted;
         public string nightReport;
     }
@@ -128,6 +165,19 @@ internal sealed class StoryProgress
         public int day, initialTrust, initialTrace;
         public int[] gathered;
         public List<string> events;
+    }
+
+    [Serializable]
+    internal sealed class WarehouseStock
+    {
+        public int cell;
+        public int[] amounts;
+    }
+
+    [Serializable]
+    internal struct TraceCharge
+    {
+        public int building, amount;
     }
 
     internal enum Cargo { Logs, Fish, Boards, Flax, Rope, Canvas, Resin, Stone }
